@@ -1,0 +1,20 @@
+{
+  "version": "2.1.0",
+  "notes": [
+    "온라인 업데이트",
+    "실행 시 1회 확인",
+    "Windows OCR",
+    "드래그는 윗줄 다음 아랫줄",
+    "파란 표시는 선택한 글자만"
+  ],
+  "history": [
+    {
+      "version": "2.0.1",
+      "date": "2026-11-30",
+      "notes": [
+        "보조금 서류 편집"
+      ]
+    }
+  ],
+  "url": "https://github.com/ahnsangwon13-crypto/docuedit/releases/download/v2.1.0/DocuEdit%20Setup%202.1.0.exe"
+}

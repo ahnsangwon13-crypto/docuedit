@@ -1,0 +1,36 @@
+{
+  "pageW": 595,
+  "pageH": 842,
+  "lines": [
+    { "id": "title", "kind": "title", "pt": 18, "bold": true, "center": true, "y": 58, "cells": [{ "text": "보조금 지급 신청서" }] },
+    { "id": "addr_incheon", "kind": "address", "pt": 11, "y": 108, "cells": [{ "x": 60, "text": "인천광역시 남동구 남동서로 236번길 30" }] },
+    { "id": "addr_seoul", "kind": "address", "pt": 11, "y": 132, "cells": [{ "x": 60, "text": "서울특별시 강남구 테헤란로 152" }] },
+    { "id": "addr_pangyo", "kind": "address", "pt": 11, "y": 156, "cells": [{ "x": 60, "text": "경기도 성남시 분당구 판교역로 235 에이치스퀘어 N동 8층" }] },
+    { "id": "addr_busan", "kind": "address", "pt": 11, "y": 180, "cells": [{ "x": 60, "text": "부산광역시 해운대구 센텀중앙로 79, 센텀사이언스파크 12층" }] },
+    { "id": "addr_osong", "kind": "address", "pt": 11, "y": 204, "cells": [{ "x": 60, "text": "충청북도 청주시 흥덕구 오송읍 오송생명로 123" }] },
+    { "id": "bizno", "kind": "bizno", "pt": 11, "y": 238, "cells": [{ "x": 60, "text": "사업자등록번호 123-45-67890" }] },
+    { "id": "fields", "kind": "fields", "pt": 11, "y": 262, "cells": [{ "x": 60, "text": "대표자 홍길동" }, { "x": 300, "text": "연락처 010-1234-5678" }] },
+    { "id": "body1", "kind": "body", "pt": 10.5, "y": 300, "cells": [{ "x": 60, "text": "신청인은 2026년 11월 24일까지 보조금 1,500,000원을 지급받기 위하여 다음과 같이" }] },
+    { "id": "body2", "kind": "body", "pt": 10.5, "y": 320, "cells": [{ "x": 60, "text": "신청하며, 제출한 서류의 내용이 사실과 다를 경우 관련 법령에 따라 어떠한 처분도" }] },
+    { "id": "body3", "kind": "body", "pt": 10.5, "y": 340, "cells": [{ "x": 60, "text": "받을 것을 서약합니다." }] },
+    { "id": "latin", "kind": "latin", "pt": 11, "y": 372, "cells": [{ "x": 60, "text": "Email: hong@example.com Tel: 02-123-4567" }] },
+    { "id": "small", "kind": "small", "pt": 9, "y": 398, "cells": [{ "x": 60, "text": "※ 본 서류는 보조금 신청 목적으로만 사용되며 개인정보는 관련 법령에 따라 보호됩니다." }] },
+    { "id": "bank", "kind": "bank", "pt": 11, "y": 428, "cells": [{ "x": 60, "text": "국민은행 123456-01-234567 예금주 홍길동" }] },
+    { "id": "t_head", "kind": "table", "pt": 11, "y": 478, "cells": [{ "x": 66, "text": "품목" }, { "x": 256, "text": "수량" }, { "x": 336, "text": "단가" }, { "x": 456, "text": "금액" }] },
+    { "id": "t_row1", "kind": "table", "pt": 11, "y": 502, "cells": [{ "x": 66, "text": "노트북" }, { "x": 256, "text": "2" }, { "x": 336, "text": "1,200,000" }, { "x": 456, "text": "2,400,000" }] },
+    { "id": "t_row2", "kind": "table", "pt": 11, "y": 526, "cells": [{ "x": 66, "text": "모니터" }, { "x": 256, "text": "4" }, { "x": 336, "text": "350,000" }, { "x": 456, "text": "1,400,000" }] },
+    { "id": "date", "kind": "body", "pt": 11, "y": 600, "cells": [{ "x": 60, "text": "2026년 11월 24일" }] },
+    { "id": "sign", "kind": "body", "pt": 11, "y": 624, "cells": [{ "x": 60, "text": "신청인 홍길동 (인)" }] }
+  ],
+  "table": {
+    "cols": [60, 250, 330, 450, 535],
+    "rows": [472, 496, 520, 544]
+  },
+  "crop": {
+    "pt": 12,
+    "lines": [
+      "인천광역시 남동구 남동서로 236번길 30",
+      "서울특별시 강남구 테헤란로 152"
+    ]
+  }
+}

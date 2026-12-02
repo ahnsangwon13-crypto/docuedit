@@ -1,0 +1,22 @@
+﻿const { createWorker, PSM } = require('tesseract.js')
+const path = require('path')
+const fs = require('fs')
+const dir = path.resolve(__dirname, '..', '..', 'src', 'renderer', 'public', 'tesseract')
+;(async () => {
+  const t0 = Date.now()
+  const w = await createWorker('kor+eng', 1, { langPath: dir, corePath: dir, gzip: true, cacheMethod: 'none' })
+  console.log('init ms', Date.now() - t0)
+  await w.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK, preserve_interword_spaces: '1', user_defined_dpi: '300' })
+  const img = fs.readFileSync(process.argv[2])
+  const t1 = Date.now()
+  const r = await w.recognize(img, {}, { text: true, blocks: true, tsv: false })
+  console.log('rec ms', Date.now() - t1, 'version', r.data.version, 'psm', r.data.psm, 'oem', r.data.oem)
+  console.log(JSON.stringify(r.data.text))
+  const b = r.data.blocks[0]
+  const line = b.paragraphs[0].lines[0]
+  console.log('line keys', Object.keys(line))
+  console.log('word keys', Object.keys(line.words[0]))
+  console.log('symbol keys', line.words[0].symbols ? Object.keys(line.words[0].symbols[0]) : 'NO SYMBOLS')
+  console.log(JSON.stringify(line.words.map(x => ({ t: x.text, c: Math.round(x.confidence), b: x.bbox, s: (x.symbols||[]).map(s => s.text + '@' + s.bbox.x0 + '-' + s.bbox.x1 + ',' + s.bbox.y0 + '-' + s.bbox.y1) })), null, 0))
+  await w.terminate()
+})().catch((e) => { console.error('ERR', e); process.exit(1) })

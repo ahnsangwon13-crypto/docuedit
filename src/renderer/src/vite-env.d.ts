@@ -1,0 +1,96 @@
+/// <reference types="vite/client" />
+
+declare module 'pdfjs-dist/legacy/build/pdf.mjs' {
+  export * from 'pdfjs-dist'
+}
+
+interface OpenedFile {
+  name: string
+  mime: string
+  path?: string
+  data: Uint8Array | ArrayBuffer | number[]
+}
+
+interface SaveResult {
+  saved: boolean
+  path?: string
+}
+
+interface WinOcrWord {
+  text: string
+  x: number
+  y: number
+  width: number
+  height: number
+  line: number
+}
+
+interface WinOcrResult {
+  text: string
+  words: WinOcrWord[]
+}
+
+interface AppInfo {
+  name: string
+  version: string
+  author: string
+  copyright: string
+  electron: string
+  chrome: string
+}
+
+interface UpdateHistoryEntry {
+  version: string
+  date: string
+  notes: string[]
+}
+
+interface UpdateNotice {
+  version: string
+  notes: string[]
+  history: UpdateHistoryEntry[]
+}
+
+interface UpdateProgress {
+  received: number
+  total: number
+}
+
+interface Window {
+  api: {
+    openFiles: () => Promise<OpenedFile[]>
+    openImages: () => Promise<OpenedFile[]>
+    readPaths: (paths: string[]) => Promise<OpenedFile[]>
+    pathForFile?: (file: File) => string
+    onOpenPaths: (callback: (paths: string[]) => void) => () => void
+    setIdleWindow: (idle: boolean) => void
+    writeClipboard: (text: string) => boolean
+    readClipboard: () => string
+    hasClipboardImage: () => boolean
+    readClipboardImage: () => Promise<string | null>
+    writeClipboardImage: (dataUrl: string) => Promise<boolean>
+    writeClipboardSignature?: (clip: {
+      dataUrl: string
+      width: number
+      height: number
+      x: number
+      y: number
+    }) => { ok: boolean; fingerprint: string }
+    readClipboardSignature?: () => {
+      dataUrl: string
+      width: number
+      height: number
+      x: number
+      y: number
+    } | null
+    clipboardImageFingerprint?: () => string
+    getAppInfo?: () => Promise<AppInfo>
+    checkForUpdates?: () => Promise<UpdateNotice | null>
+    installUpdate?: () => Promise<{ ok: boolean }>
+    onUpdateProgress?: (callback: (progress: UpdateProgress) => void) => () => void
+    recognizeWindows?: (png: ArrayBuffer) => Promise<WinOcrResult | null>
+    tessBaseUrl?: string
+    savePdf: (data: ArrayBuffer, defaultName?: string, overwritePath?: string, title?: string) => Promise<SaveResult>
+    saveImages: (files: { name: string; data: ArrayBuffer }[], defaultName?: string) => Promise<SaveResult>
+  }
+}

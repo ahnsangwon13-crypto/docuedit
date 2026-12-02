@@ -1,0 +1,115 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+
+function tessBaseUrl(): string {
+  return 'docuedit://tesseract/'
+}
+
+function toArrayBuffer(data: unknown): ArrayBuffer {
+  let bytes: Uint8Array
+  if (data instanceof ArrayBuffer) {
+    bytes = new Uint8Array(data)
+  } else if (ArrayBuffer.isView(data)) {
+    bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  } else if (data && typeof data === 'object' && Array.isArray((data as { data?: unknown }).data)) {
+    bytes = Uint8Array.from((data as { data: number[] }).data)
+  } else {
+    throw new Error('파일 데이터를 읽지 못했습니다.')
+  }
+  const copy = new ArrayBuffer(bytes.byteLength)
+  new Uint8Array(copy).set(bytes)
+  return copy
+}
+
+async function readPaths(paths: string[]): Promise<{ name: string; mime: string; path: string; data: ArrayBuffer }[]> {
+  const files: { name: string; mime: string; path: string; data: ArrayBuffer }[] = []
+  for (const filePath of paths) {
+    const result = (await ipcRenderer.invoke('fs:readFile', filePath)) as {
+      name: string
+      mime: string
+      path?: string
+      data: unknown
+    }
+    files.push({
+      name: result.name,
+      mime: result.mime,
+      path: result.path || filePath,
+      data: toArrayBuffer(result.data)
+    })
+  }
+  return files
+}
+
+contextBridge.exposeInMainWorld('api', {
+  openFiles: async () => {
+    const paths = (await ipcRenderer.invoke('dialog:openFiles')) as string[]
+    return readPaths(paths)
+  },
+  openImages: async () => {
+    const paths = (await ipcRenderer.invoke('dialog:openImages')) as string[]
+    return readPaths(paths)
+  },
+  readPaths,
+  pathForFile: (file: File) => {
+    try {
+      const filePath = webUtils.getPathForFile(file)
+      return typeof filePath === 'string' ? filePath : ''
+    } catch {
+      return ''
+    }
+  },
+  onOpenPaths: (callback: (paths: string[]) => void) => {
+    const listener = (_event: unknown, paths: string[]): void => {
+      callback(paths)
+    }
+    ipcRenderer.on('files:open-paths', listener)
+    return () => {
+      ipcRenderer.removeListener('files:open-paths', listener)
+    }
+  },
+  setIdleWindow: (idle: boolean) => ipcRenderer.send('window:idle', idle),
+  writeClipboard: (text: string) => ipcRenderer.sendSync('clipboard:writeText', text) as boolean,
+  readClipboard: () => ipcRenderer.sendSync('clipboard:readText') as string,
+  hasClipboardImage: () => ipcRenderer.sendSync('clipboard:hasImage') as boolean,
+  readClipboardImage: () => ipcRenderer.invoke('clipboard:readImage') as Promise<string | null>,
+  writeClipboardImage: (dataUrl: string) => ipcRenderer.invoke('clipboard:writeImage', dataUrl) as Promise<boolean>,
+  writeClipboardSignature: (clip: { dataUrl: string; width: number; height: number; x: number; y: number }) =>
+    ipcRenderer.sendSync('clipboard:writeSignature', clip) as { ok: boolean; fingerprint: string },
+  readClipboardSignature: () =>
+    ipcRenderer.sendSync('clipboard:readSignature') as {
+      dataUrl: string
+      width: number
+      height: number
+      x: number
+      y: number
+    } | null,
+  clipboardImageFingerprint: () => ipcRenderer.sendSync('clipboard:imageFingerprint') as string,
+  getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  installUpdate: () => ipcRenderer.invoke('updates:install'),
+  onUpdateProgress: (callback: (progress: { received: number; total: number }) => void) => {
+    const listener = (_event: unknown, progress: { received: number; total: number }): void => {
+      callback(progress)
+    }
+    ipcRenderer.on('updates:progress', listener)
+    return () => {
+      ipcRenderer.removeListener('updates:progress', listener)
+    }
+  },
+  recognizeWindows: (png: ArrayBuffer) => {
+    const bytes = new Uint8Array(png.byteLength)
+    bytes.set(new Uint8Array(png))
+    return ipcRenderer.invoke('ocr:windows', bytes)
+  },
+  tessBaseUrl: tessBaseUrl(),
+  savePdf: (data: ArrayBuffer, defaultName?: string, overwritePath?: string, title?: string) =>
+    ipcRenderer.invoke('dialog:savePdf', Array.from(new Uint8Array(data)), defaultName, overwritePath, title),
+  saveImages: (files: { name: string; data: ArrayBuffer }[], defaultName?: string) =>
+    ipcRenderer.invoke(
+      'dialog:saveImages',
+      files.map((file) => ({
+        name: file.name,
+        data: Array.from(new Uint8Array(file.data))
+      })),
+      defaultName
+    )
+})
