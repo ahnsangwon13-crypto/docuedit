@@ -4,7 +4,8 @@ import { existsSync } from 'fs'
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { pathToFileURL } from 'url'
 import { registerAppInfoIpc } from './appInfo'
-import { registerUpdateIpc } from './updates'
+import { installedFonts } from './fonts'
+import { isInstallingUpdate, registerUpdateIpc } from './updates'
 import { recognizeWithWindows } from './winOcr'
 
 protocol.registerSchemesAsPrivileged([
@@ -29,6 +30,7 @@ const MIME: Record<string, string> = {
 
 let mainWindow: BrowserWindow | null = null
 let pendingPaths: string[] = []
+const closeConfirmed = new WeakSet<BrowserWindow>()
 
 function readClipboardImage(): NativeImage | null {
   const image = clipboard.readImage()
@@ -48,6 +50,7 @@ interface SignatureClipPayload {
   height: number
   x: number
   y: number
+  stamp?: 'signature' | 'image'
 }
 
 function imageFingerprint(): string {
@@ -71,7 +74,8 @@ function signatureClipFrom(payload: unknown): SignatureClipPayload | null {
   const y = Number(raw.y)
   if (![width, height, x, y].every((value) => Number.isFinite(value))) return null
   if (width < 8 || height < 8) return null
-  return { dataUrl: raw.dataUrl, width, height, x, y }
+  const stamp = (payload as { stamp?: unknown }).stamp === 'image' ? 'image' : 'signature'
+  return { dataUrl: raw.dataUrl, width, height, x, y, stamp }
 }
 
 function writeSignatureClip(payload: unknown): { ok: boolean; fingerprint: string } {
@@ -260,7 +264,7 @@ function createWindow(): void {
     minHeight: size.minHeight,
     title: 'DocuEdit',
     icon,
-    backgroundColor: '#eef1f5',
+    backgroundColor: '#202124',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -271,6 +275,13 @@ function createWindow(): void {
   })
 
   mainWindow = win
+  win.on('close', (event) => {
+    if (closeConfirmed.has(win) || isInstallingUpdate()) return
+    const contents = win.webContents
+    if (contents.isDestroyed() || contents.isLoading() || contents.isCrashed()) return
+    event.preventDefault()
+    contents.send('app:close-request')
+  })
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
@@ -290,6 +301,9 @@ function createWindow(): void {
 
 app.setAppUserModelId('com.docuedit.app')
 
+// A dev window must not share the single-instance lock (keyed on userData) with an installed DocuEdit.
+if (process.env.DOCUEDIT_USER_DATA) app.setPath('userData', process.env.DOCUEDIT_USER_DATA)
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -308,8 +322,17 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     protocol.handle('docuedit', (request) => docueditAssetResponse(request))
+    void installedFonts()
+    ipcMain.handle('fonts:list', () => installedFonts())
     registerAppInfoIpc()
     registerUpdateIpc()
+
+    ipcMain.on('app:close-confirmed', (event) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      if (!win || win.isDestroyed()) return
+      closeConfirmed.add(win)
+      win.close()
+    })
 
     ipcMain.on('window:idle', (event, idle: boolean) => {
       const win = BrowserWindow.fromWebContents(event.sender)

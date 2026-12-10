@@ -1,6 +1,7 @@
 import { PDFDocument } from 'pdf-lib'
 import type { PageItem, TextOverlay } from '../types'
 import { loadImage } from './images'
+import { baselineOffset, fontStack, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from './textMetrics'
 
 export const MAX_PDF_BYTES = 20 * 1024 * 1024
 
@@ -21,8 +22,7 @@ export interface PdfExportResult {
 function canvasFont(overlay: TextOverlay, scale: number): string {
   const size = Math.max(8, overlay.fontSize * scale)
   const weight = overlay.bold ? 'bold' : 'normal'
-  const family = overlay.fontFamily || 'Malgun Gothic'
-  return `${weight} ${size}px "${family}", "Malgun Gothic", sans-serif`
+  return `${weight} ${size}px ${fontStack(overlay.fontFamily)}`
 }
 
 function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -60,7 +60,16 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number)
   })
 }
 
+async function fontsReady(page: PageItem): Promise<void> {
+  const fonts = document.fonts
+  if (!fonts) return
+  const texts = page.overlays.filter((overlay): overlay is TextOverlay => overlay.type === 'text' && Boolean(overlay.text.trim()))
+  await Promise.all(texts.map((overlay) => fonts.load(canvasFont(overlay, 1), overlay.text).catch(() => [])))
+  await fonts.ready
+}
+
 async function renderPageCanvas(page: PageItem, maxEdge: number): Promise<HTMLCanvasElement> {
+  await fontsReady(page)
   const image = await loadImage(page.imageUrl)
   const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight))
   const width = Math.max(1, Math.round(image.naturalWidth * scale))
@@ -86,6 +95,14 @@ async function renderPageCanvas(page: PageItem, maxEdge: number): Promise<HTMLCa
     const w = overlay.width * ox
     const h = overlay.height * oy
 
+    if (overlay.type === 'erase') {
+      ctx.fillStyle = overlay.color || '#ffffff'
+      const bleedX = 0.8 * ox
+      const bleedY = 0.8 * oy
+      ctx.fillRect(x - bleedX, y - bleedY, w + bleedX * 2, h + bleedY * 2)
+      continue
+    }
+
     if (overlay.type === 'text') {
       if (!overlay.text.trim()) continue
       if (overlay.fillBg) {
@@ -95,17 +112,19 @@ async function renderPageCanvas(page: PageItem, maxEdge: number): Promise<HTMLCa
       const fontSize = Math.max(8, overlay.fontSize * ox)
       ctx.fillStyle = overlay.color
       ctx.font = canvasFont(overlay, ox)
-      ctx.textBaseline = 'top'
+      ctx.textBaseline = 'alphabetic'
       ctx.save()
       ctx.beginPath()
       ctx.rect(x, y, w, h)
       ctx.clip()
-      const pad = 2 * ox
-      const maxWidth = Math.max(8, w - pad * 2)
-      const lineHeight = fontSize * 1.25
+      const padX = TEXT_PAD_X * ox
+      const padY = TEXT_PAD_Y * oy
+      const maxWidth = Math.max(8, w - padX * 2)
+      const lineHeight = fontSize * TEXT_LINE_HEIGHT
+      const baseline = baselineOffset(fontSize, overlay.fontFamily, overlay.bold)
       const lines = wrapCanvasText(ctx, overlay.text, maxWidth)
       for (const [index, line] of lines.entries()) {
-        ctx.fillText(line, x + pad, y + pad + index * lineHeight)
+        ctx.fillText(line, x + padX, y + padY + baseline + index * lineHeight)
       }
       ctx.restore()
     } else {

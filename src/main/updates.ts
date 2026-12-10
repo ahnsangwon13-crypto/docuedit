@@ -13,7 +13,7 @@ import { parseUpdateManifest, type UpdateHistoryEntry, type UpdateOffer } from '
  * The installer URL inside the manifest is the NSIS Setup exe.
  */
 export const UPDATES_MANIFEST_URL =
-  'https://github.com/ahnsangwon13-crypto/docuedit/releases/download/v2.1.0/updates.json'
+  'https://github.com/ahnsangwon13-crypto/docuedit/releases/latest/download/updates.json'
 
 export interface UpdateNotice {
   version: string
@@ -24,6 +24,11 @@ export interface UpdateNotice {
 let checkPromise: Promise<UpdateNotice | null> | null = null
 let pending: UpdateOffer | null = null
 let installing = false
+
+/** While the installer is being launched the app must quit without the unsaved-changes prompt. */
+export function isInstallingUpdate(): boolean {
+  return installing
+}
 
 async function fetchPublic(url: string, timeoutMs: number): Promise<Response> {
   const headers: Record<string, string> = {

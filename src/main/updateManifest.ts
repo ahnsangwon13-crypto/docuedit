@@ -38,7 +38,8 @@ export function isAllowedSetupUrl(raw: string): boolean {
   const host = url.hostname.toLowerCase()
   const name = decodeURIComponent(url.pathname).split('/').pop() ?? ''
   if (host === 'github.com' || host === 'objects.githubusercontent.com' || host === 'release-assets.githubusercontent.com' || host === 'github-releases.githubusercontent.com') {
-    return /^DocuEdit Setup \d+\.\d+\.\d+\.exe$/i.test(name)
+    // GitHub replaces spaces in uploaded asset names with dots.
+    return /^DocuEdit[ ._-]Setup[ ._-]\d+\.\d+\.\d+\.exe$/i.test(name)
   }
   return false
 }

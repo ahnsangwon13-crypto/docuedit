@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useAppInfo } from '../lib/appInfo'
-import appIcon from '../assets/icon.png'
+import appIcon from '../assets/icon.svg'
+import { Wordmark } from './Wordmark'
 
 interface AboutDialogProps {
   onClose: () => void
@@ -92,7 +93,9 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
         <div className="about-head">
           <img src={appIcon} alt="" width="56" height="56" draggable={false} />
           <div>
-            <h2 id="about-title">{info?.name ?? 'DocuEdit'}</h2>
+            <h2 id="about-title" aria-label={info?.name ?? 'DocuEdit'}>
+              <Wordmark />
+            </h2>
             <p className="about-version">버전 {info?.version ?? '—'}</p>
           </div>
         </div>

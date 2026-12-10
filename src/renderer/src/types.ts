@@ -8,7 +8,7 @@ export type DocType =
   | 'contract'
   | 'other'
 
-export type Tool = 'select' | 'text' | 'sign'
+export type Tool = 'select' | 'text' | 'sign' | 'redact'
 
 export interface OcrWord {
   text: string
@@ -18,6 +18,8 @@ export interface OcrWord {
   height: number
   space?: boolean
   line?: number
+  /** OCR text before automatic correction. Absent when unchanged. */
+  raw?: string
 }
 
 export interface TextOverlay {
@@ -33,16 +35,9 @@ export interface TextOverlay {
   bold: boolean
   color: string
   fillBg: boolean
+  /** Grow width with typed text. Font size stays fixed. */
+  fitWidth?: boolean
 }
-
-export const TEXT_FONTS: { value: string; label: string }[] = [
-  { value: 'Malgun Gothic', label: '맑은 고딕' },
-  { value: 'Dotum', label: '돋움' },
-  { value: 'Gulim', label: '굴림' },
-  { value: 'Batang', label: '바탕' },
-  { value: 'Arial', label: 'Arial' },
-  { value: 'Times New Roman', label: 'Times New Roman' }
-]
 
 export const MIN_TEXT_FONT = 8
 export const MAX_TEXT_FONT = 200
@@ -57,7 +52,31 @@ export interface SignatureOverlay {
   dataUrl: string
 }
 
-export type Overlay = TextOverlay | SignatureOverlay
+export interface ImageOverlay {
+  id: string
+  type: 'image'
+  x: number
+  y: number
+  width: number
+  height: number
+  dataUrl: string
+}
+
+export interface EraseOverlay {
+  id: string
+  type: 'erase'
+  x: number
+  y: number
+  width: number
+  height: number
+  color: string
+}
+
+export type Overlay = TextOverlay | SignatureOverlay | ImageOverlay | EraseOverlay
+
+export function isStampOverlay(overlay: Overlay): overlay is SignatureOverlay | ImageOverlay {
+  return overlay.type === 'signature' || overlay.type === 'image'
+}
 
 export interface PageItem {
   id: string
@@ -70,6 +89,9 @@ export interface PageItem {
   ocrText?: string
   ocrWords?: OcrWord[]
   ocrSource?: 'pdf' | 'win' | 'tess'
+  ocrRevision?: number
+  /** User edited recognized words in 수정하기; background OCR must not replace them. */
+  ocrUserFixed?: boolean
 }
 
 export interface OpenDocument {
@@ -79,6 +101,7 @@ export interface OpenDocument {
   selectedId: string | null
   selectedOverlayId: string | null
   savedPath?: string
+  dirty?: boolean
 }
 
 export const DOC_TYPE_LABELS: Record<DocType, string> = {

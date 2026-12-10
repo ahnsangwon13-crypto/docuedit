@@ -1,4 +1,4 @@
-import type { PageItem } from '../types'
+import type { OcrWord, PageItem } from '../types'
 
 export interface SearchHit {
   id: string
@@ -7,10 +7,12 @@ export interface SearchHit {
   y: number
   width: number
   height: number
+  /** Recognized words covered by the hit. Empty when the match is only in text boxes. */
+  words: OcrWord[]
 }
 
 export function normalizeSearch(text: string): string {
-  return text.replace(/\s+/g, '').toLowerCase()
+  return text.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
 }
 
 export function findHits(pages: PageItem[], query: string): SearchHit[] {
@@ -19,8 +21,9 @@ export function findHits(pages: PageItem[], query: string): SearchHit[] {
 
   const hits: SearchHit[] = []
   for (const page of pages) {
+    const ocrWords = page.ocrWords ?? []
     const items = [
-      ...(page.ocrWords ?? []),
+      ...ocrWords,
       ...page.overlays
         .filter((overlay) => overlay.type === 'text')
         .map((overlay) => ({
@@ -55,7 +58,8 @@ export function findHits(pages: PageItem[], query: string): SearchHit[] {
           x,
           y,
           width: Math.max(...boxes.map((box) => box.x + box.width)) - x,
-          height: Math.max(...boxes.map((box) => box.y + box.height)) - y
+          height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
+          words: indexes.filter((index) => index < ocrWords.length).map((index) => ocrWords[index])
         })
       }
       from = at + Math.max(1, needle.length)

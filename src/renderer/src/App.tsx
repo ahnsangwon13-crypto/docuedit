@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AboutDialog } from './components/AboutDialog'
 import { DocTabs } from './components/DocTabs'
 import { DropZone } from './components/DropZone'
@@ -10,8 +10,12 @@ import { PasswordModal } from './components/PasswordModal'
 import { SignatureModal } from './components/SignatureModal'
 import { Toolbar } from './components/Toolbar'
 import { UpdateDialog } from './components/UpdateDialog'
-import { clipboardHasImage, imageFilesFromPaste, insertClipboardImage, insertPastedImages, isTypingTarget, ocrPasteBlocked, pasteSignatureClip } from './lib/clipboardImage'
+import { UnsavedDialog } from './components/UnsavedDialog'
+import { clipboardHasImage, dropImagesOnPage, imageFilesFromPaste, insertClipboardImage, insertPastedImages, isRasterImage, isTypingTarget, ocrPasteBlocked, pasteSignatureClip } from './lib/clipboardImage'
+import { settleDirtyDocuments, unsavedPromptOpen } from './lib/unsaved'
+import { enterRedact, enterSelect, enterText, idleShortcut, openDocuments, pickAndInsertImages } from './lib/tools'
 import { openedToFiles, tagSourcePath } from './lib/files'
+import { koreanFonts } from './lib/fonts'
 import { useStore } from './store'
 
 export default function App() {
@@ -27,6 +31,13 @@ export default function App() {
     history: { version: string; date: string; notes: string[] }[]
   } | null>(null)
   const [overview, setOverview] = useState(false)
+  const overviewRef = useRef(overview)
+  overviewRef.current = overview
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void koreanFonts(), 1200)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -51,6 +62,16 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (!window.api?.onCloseRequest) return
+    return window.api.onCloseRequest(() => {
+      if (unsavedPromptOpen()) return
+      void settleDirtyDocuments('app').then((ok) => {
+        if (ok) window.api.confirmClose?.()
+      })
+    })
+  }, [])
+
+  useEffect(() => {
     function prevent(event: DragEvent): void {
       event.preventDefault()
     }
@@ -63,6 +84,16 @@ export default function App() {
       const el = event.target instanceof Element ? event.target : null
       const ontoDoc = Boolean(el?.closest('.workspace'))
       const activeDocId = useStore.getState().activeDocId
+      const pageEl = el?.closest('.stage-inner')
+      if (pageEl && activeDocId) {
+        const images = files.filter(isRasterImage)
+        const others = files.filter((file) => !isRasterImage(file))
+        if (images.length > 0) {
+          await dropImagesOnPage(images, event.clientX, event.clientY, pageEl.getBoundingClientRect())
+        }
+        if (others.length > 0) await useStore.getState().addFiles(others, { targetDocId: activeDocId })
+        return
+      }
       if (ontoDoc && activeDocId) {
         await useStore.getState().addFiles(files, { targetDocId: activeDocId })
         return
@@ -134,7 +165,17 @@ export default function App() {
         return
       }
       if (event.key === 'Escape') {
-        setOverview(false)
+        if (overviewRef.current) {
+          setOverview(false)
+          return
+        }
+        if (event.defaultPrevented || isTypingTarget(target) || document.querySelector('.modal-backdrop')) return
+        const state = useStore.getState()
+        if (state.tool !== 'select' && !state.busy) {
+          event.preventDefault()
+          state.setTool('select')
+        }
+        return
       }
       if ((event.ctrlKey || event.metaKey) && (event.key === '=' || event.key === '+')) {
         event.preventDefault()
@@ -150,6 +191,50 @@ export default function App() {
         event.preventDefault()
         useStore.getState().resetZoom()
         return
+      }
+      if (idleShortcut(event)) {
+        const code = event.code
+        if (code === 'KeyV') {
+          event.preventDefault()
+          enterSelect()
+          return
+        }
+        if (code === 'KeyT') {
+          event.preventDefault()
+          enterText()
+          return
+        }
+        if (code === 'KeyE') {
+          event.preventDefault()
+          enterRedact()
+          return
+        }
+        if (code === 'KeyI') {
+          event.preventDefault()
+          void pickAndInsertImages()
+          return
+        }
+        if (code === 'KeyG') {
+          event.preventDefault()
+          if (!useStore.getState().busy && useStore.getState().pages.length > 0) setSignOpen(true)
+          return
+        }
+        if (code === 'KeyO') {
+          event.preventDefault()
+          void openDocuments()
+          return
+        }
+        if (code === 'KeyF') {
+          event.preventDefault()
+          if (useStore.getState().pages.length > 0) useStore.getState().openSearch()
+          return
+        }
+        if (code === 'KeyZ') {
+          event.preventDefault()
+          const state = useStore.getState()
+          if (!state.busy && state.canUndo) state.undo()
+          return
+        }
       }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
@@ -197,7 +282,6 @@ export default function App() {
         overview={overview}
         onToggleOverview={() => setOverview((open) => !open)}
       />
-      <SearchBar />
       {documents.length === 0 ? (
         <div className="stage empty-stage">
           <DropZone />
@@ -205,16 +289,22 @@ export default function App() {
       ) : (
         <div className={overview ? 'workspace overview-mode' : 'workspace'}>
           {overview ? (
-            <PageOverview
-              onOpen={(id) => {
-                useStore.getState().selectPage(id)
-                setOverview(false)
-              }}
-            />
+            <>
+              <PageOverview
+                onOpen={(id) => {
+                  useStore.getState().selectPage(id)
+                  setOverview(false)
+                }}
+              />
+              <SearchBar />
+            </>
           ) : (
             <>
               <PageList />
-              <PageCanvas />
+              <div className="stage-area">
+                <PageCanvas />
+                <SearchBar />
+              </div>
             </>
           )}
         </div>
@@ -225,6 +315,7 @@ export default function App() {
       {aboutOpen ? <AboutDialog onClose={() => setAboutOpen(false)} /> : null}
       {updateOffer ? <UpdateDialog offer={updateOffer} onLater={() => setUpdateOffer(null)} /> : null}
       <PasswordModal />
+      <UnsavedDialog />
       {toast ? <div className="toast">{toast}</div> : null}
     </div>
   )

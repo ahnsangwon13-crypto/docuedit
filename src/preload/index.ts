@@ -67,13 +67,27 @@ contextBridge.exposeInMainWorld('api', {
     }
   },
   setIdleWindow: (idle: boolean) => ipcRenderer.send('window:idle', idle),
+  onCloseRequest: (callback: () => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('app:close-request', listener)
+    return () => {
+      ipcRenderer.removeListener('app:close-request', listener)
+    }
+  },
+  confirmClose: () => ipcRenderer.send('app:close-confirmed'),
   writeClipboard: (text: string) => ipcRenderer.sendSync('clipboard:writeText', text) as boolean,
   readClipboard: () => ipcRenderer.sendSync('clipboard:readText') as string,
   hasClipboardImage: () => ipcRenderer.sendSync('clipboard:hasImage') as boolean,
   readClipboardImage: () => ipcRenderer.invoke('clipboard:readImage') as Promise<string | null>,
   writeClipboardImage: (dataUrl: string) => ipcRenderer.invoke('clipboard:writeImage', dataUrl) as Promise<boolean>,
-  writeClipboardSignature: (clip: { dataUrl: string; width: number; height: number; x: number; y: number }) =>
-    ipcRenderer.sendSync('clipboard:writeSignature', clip) as { ok: boolean; fingerprint: string },
+  writeClipboardSignature: (clip: {
+    dataUrl: string
+    width: number
+    height: number
+    x: number
+    y: number
+    stamp?: 'signature' | 'image'
+  }) => ipcRenderer.sendSync('clipboard:writeSignature', clip) as { ok: boolean; fingerprint: string },
   readClipboardSignature: () =>
     ipcRenderer.sendSync('clipboard:readSignature') as {
       dataUrl: string
@@ -81,6 +95,7 @@ contextBridge.exposeInMainWorld('api', {
       height: number
       x: number
       y: number
+      stamp?: 'signature' | 'image'
     } | null,
   clipboardImageFingerprint: () => ipcRenderer.sendSync('clipboard:imageFingerprint') as string,
   getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
@@ -101,6 +116,7 @@ contextBridge.exposeInMainWorld('api', {
     return ipcRenderer.invoke('ocr:windows', bytes)
   },
   tessBaseUrl: tessBaseUrl(),
+  listFonts: () => ipcRenderer.invoke('fonts:list') as Promise<{ en: string; ko: string }[]>,
   savePdf: (data: ArrayBuffer, defaultName?: string, overwritePath?: string, title?: string) =>
     ipcRenderer.invoke('dialog:savePdf', Array.from(new Uint8Array(data)), defaultName, overwritePath, title),
   saveImages: (files: { name: string; data: ArrayBuffer }[], defaultName?: string) =>

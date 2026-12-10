@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react'
-import { MAX_TEXT_FONT, MIN_TEXT_FONT, TEXT_FONTS, type TextOverlay } from '../types'
+import { MAX_TEXT_FONT, MIN_TEXT_FONT, type TextOverlay } from '../types'
 import { useStore } from '../store'
+import { useKoreanFonts } from '../lib/fonts'
+import { rememberFontFamily } from '../lib/textMetrics'
 
 function patchSelectedText(partial: Partial<TextOverlay>): void {
   const state = useStore.getState()
@@ -29,6 +31,7 @@ export function OverlayTextToolbar({
   style?: CSSProperties
 }) {
   const page = useStore((s) => s.pages.find((item) => item.id === s.selectedId))
+  const fonts = useKoreanFonts()
   if (!page) return null
 
   return (
@@ -42,9 +45,15 @@ export function OverlayTextToolbar({
       <select
         aria-label="글꼴"
         value={overlay.fontFamily}
-        onChange={(event) => patchSelectedText({ fontFamily: event.target.value })}
+        onChange={(event) => {
+          rememberFontFamily(event.target.value)
+          patchSelectedText({ fontFamily: event.target.value })
+        }}
       >
-        {TEXT_FONTS.map((font) => (
+        {(fonts.some((font) => font.value === overlay.fontFamily)
+          ? fonts
+          : [{ value: overlay.fontFamily, label: overlay.fontFamily }, ...fonts]
+        ).map((font) => (
           <option key={font.value} value={font.value}>
             {font.label}
           </option>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { settleDirtyDocuments } from '../lib/unsaved'
 
 interface UpdateHistoryEntry {
   version: string
@@ -53,6 +54,7 @@ export function UpdateDialog({ offer, onLater }: UpdateDialogProps) {
 
   async function install(): Promise<void> {
     if (installing) return
+    if (!(await settleDirtyDocuments('update'))) return
     setFailed(false)
     setInstalling(true)
     try {

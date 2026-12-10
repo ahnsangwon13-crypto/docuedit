@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { DocType, OpenDocument, Overlay, PageItem, Tool } from './types'
+import type { DocType, OcrWord, OpenDocument, Overlay, PageItem, Tool } from './types'
 import { fileLabel, filesToPageGroups } from './lib/files'
 import { recognizePage, setOcrProgressHandler } from './lib/ocr'
 import { rotateBox, rotateImageUrl, type RotateDirection } from './lib/images'
@@ -12,6 +12,16 @@ import {
   type PdfExportResult
 } from './lib/export'
 import { findHits, type SearchHit } from './lib/search'
+import { OCR_REVISION } from './lib/placeNames'
+
+export interface RedactRequest {
+  pageId: string
+  words: OcrWord[]
+  nonce: number
+}
+
+/** Undo point taken when a 수정하기 edit starts; passing it back reverts the whole edit. */
+export type RedactToken = object
 
 interface AppState {
   documents: OpenDocument[]
@@ -41,12 +51,23 @@ interface AppState {
   rotatePage: (id: string, direction: RotateDirection) => Promise<void>
   setDocType: (id: string, docType: DocType) => void
   addOverlay: (pageId: string, overlay: Overlay) => void
+  addOverlays: (pageId: string, overlays: Overlay[]) => void
   updateOverlay: (pageId: string, overlay: Overlay) => void
   removeOverlay: (pageId: string, overlayId: string) => void
+  /** Drops an untouched helper overlay without recording an undo step. */
+  discardOverlay: (pageId: string, overlayId: string) => void
+  /** One undo step for a whole 수정하기 edit: adds the overlays and drops the covered OCR words. */
+  beginRedactEdit: (pageId: string, overlays: Overlay[], words: OcrWord[], selectId: string | null) => RedactToken | null
+  /** Text changes inside a 수정하기 edit; the undo step was taken by beginRedactEdit. */
+  updateOverlayQuiet: (pageId: string, overlay: Overlay) => void
+  revertRedactEdit: (token: RedactToken) => void
+  redactRequest: RedactRequest | null
+  requestRedact: () => void
+  clearRedactRequest: () => void
   ensureOcr: (pageId: string) => Promise<PageItem | null>
   exportPdf: (opts?: { selectedOnly?: boolean }) => Promise<void>
-  saveDocument: () => Promise<void>
-  saveDocumentAs: () => Promise<void>
+  saveDocument: () => Promise<boolean>
+  saveDocumentAs: () => Promise<boolean>
   exportPdfAll: () => Promise<void>
   exportImages: (opts?: { selectedOnly?: boolean; format?: ImageSaveFormat }) => Promise<void>
   setToast: (message: string | null) => void
@@ -58,6 +79,8 @@ interface AppState {
   closeSearch: () => void
   setSearchQuery: (query: string) => void
   runSearch: () => void
+  /** Applies a typed query that is still waiting on the debounce. True when it did. */
+  flushSearch: () => boolean
   nextHit: () => void
   prevHit: () => void
   canUndo: boolean
@@ -73,15 +96,16 @@ interface HistorySnapshot {
 const HISTORY_LIMIT = 40
 const historyByDoc = new Map<string, HistorySnapshot[]>()
 const historyKindByDoc = new Map<string, string | null>()
+const redactDirty = new WeakMap<object, boolean>()
 
 async function saveActiveDocument(
   get: () => AppState,
   apply: (patch: Partial<AppState>) => void,
   mode: 'save' | 'saveAs'
-): Promise<void> {
+): Promise<boolean> {
   const state = get()
   const doc = state.documents.find((item) => item.id === state.activeDocId)
-  if (!doc || doc.pages.length === 0 || state.busy) return
+  if (!doc || doc.pages.length === 0 || state.busy) return false
   const overwrite = mode === 'save' ? doc.savedPath : undefined
   const defaultName =
     doc.savedPath || (doc.name.toLowerCase().endsWith('.pdf') ? doc.name : `${fileStem(doc.name)}.pdf`)
@@ -92,21 +116,33 @@ async function saveActiveDocument(
       exported.data,
       defaultName,
       overwrite,
-      mode === 'save' && overwrite ? undefined : '다른 이름으로 저장'
+      mode === 'saveAs' ? '다른 이름으로 저장' : '저장'
     )
-    if (!result.saved || !result.path) return
-    const savedPath = result.path
+    if (!result.saved || !result.path) return false
+    markSaved(get, apply, doc.id, result.path)
     apply({
-      documents: get().documents.map((item) =>
-        item.id === doc.id ? { ...item, savedPath, name: fileLabel(savedPath) } : item
-      ),
       toast: pdfSavedToast(exported, mode === 'saveAs' ? '다른 이름으로 저장했습니다.' : '저장했습니다.')
     })
+    return true
   } catch (error) {
     apply({ toast: error instanceof Error ? error.message : '저장에 실패했습니다.' })
+    return false
   } finally {
     apply({ busy: false, status: '' })
   }
+}
+
+function markSaved(
+  get: () => AppState,
+  apply: (patch: Partial<AppState>) => void,
+  docId: string,
+  savedPath: string
+): void {
+  apply({
+    documents: get().documents.map((item) =>
+      item.id === docId ? { ...item, savedPath, name: fileLabel(savedPath), dirty: false } : item
+    )
+  })
 }
 
 function pdfSavedToast(exported: PdfExportResult, ok: string): string {
@@ -210,25 +246,40 @@ function mergeLiveOcr(restored: PageItem[], current: PageItem[]): PageItem[] {
   return restored.map((page) => {
     const now = live.get(page.id)
     if (now && now.imageUrl === page.imageUrl && now.ocrWords && !page.ocrWords) {
-      return { ...page, ocrText: now.ocrText, ocrWords: now.ocrWords, ocrSource: now.ocrSource }
+      return {
+        ...page,
+        ocrText: now.ocrText,
+        ocrWords: now.ocrWords,
+        ocrSource: now.ocrSource,
+        ocrRevision: now.ocrRevision,
+        ocrUserFixed: now.ocrUserFixed
+      }
     }
     return page
   })
 }
 
-function pushHistory(kind: string, coalesce = false): void {
+function pushHistory(kind: string, coalesce = false): HistorySnapshot | null {
   const state = useStore.getState()
   const docId = state.activeDocId
-  if (!docId) return
+  if (!docId) return null
   const doc = state.documents.find((item) => item.id === docId)
-  if (!doc) return
+  if (!doc) return null
+  if (!doc.dirty) {
+    useStore.setState((s) =>
+      withMirroredPages(s, {
+        documents: s.documents.map((item) => (item.id === docId ? { ...item, dirty: true } : item))
+      })
+    )
+  }
   const stack = historyByDoc.get(docId) ?? []
-  if (coalesce && historyKindByDoc.get(docId) === kind && stack.length > 0) return
-  stack.push({
+  if (coalesce && historyKindByDoc.get(docId) === kind && stack.length > 0) return stack[stack.length - 1]
+  const snapshot: HistorySnapshot = {
     pages: clonePages(doc.pages),
     selectedId: state.selectedId,
     selectedOverlayId: state.selectedOverlayId
-  })
+  }
+  stack.push(snapshot)
   historyKindByDoc.set(docId, kind)
   historyByDoc.set(docId, stack)
   if (stack.length > HISTORY_LIMIT) {
@@ -236,6 +287,22 @@ function pushHistory(kind: string, coalesce = false): void {
     if (dropped) revokeUnused(dropped.pages)
   }
   if (!state.canUndo) useStore.setState({ canUndo: true })
+  return snapshot
+}
+
+function withoutWords(page: PageItem, words: OcrWord[]): PageItem {
+  if (!page.ocrWords || words.length === 0) return page
+  const dropped = (word: OcrWord): boolean =>
+    words.some(
+      (item) =>
+        item.text === word.text &&
+        item.x === word.x &&
+        item.y === word.y &&
+        item.width === word.width &&
+        item.height === word.height
+    )
+  const ocrWords = page.ocrWords.filter((word) => !dropped(word))
+  return { ...page, ocrWords, ocrText: ocrWords.map((word) => word.text).join(' '), ocrUserFixed: true }
 }
 
 function dropDocHistory(id: string): HistorySnapshot[] {
@@ -466,7 +533,7 @@ export const useStore = create<AppState>((set, get) => {
       const pages = doc.pages.filter((page) => page.id !== id)
       const selectedId = state.selectedId === id ? (pages[0]?.id ?? null) : state.selectedId
       apply({
-        documents: replaceActivePages(state, pages),
+        documents: replaceActivePages(get(), pages),
         selectedId,
         selectedOverlayId: null
       })
@@ -493,7 +560,9 @@ export const useStore = create<AppState>((set, get) => {
             overlays,
             ocrText: undefined,
             ocrWords: undefined,
-            ocrSource: undefined
+            ocrSource: undefined,
+            ocrRevision: undefined,
+            ocrUserFixed: undefined
           }))
         }))
         applySearch()
@@ -513,15 +582,86 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     addOverlay: (pageId, overlay) => {
+      get().addOverlays(pageId, [overlay])
+    },
+
+    addOverlays: (pageId, overlays) => {
+      if (overlays.length === 0) return
       pushHistory('add-overlay')
+      const last = overlays[overlays.length - 1]
       apply((state) => ({
         documents: mapPage(state.documents, pageId, (page) => ({
           ...page,
-          overlays: [...page.overlays, overlay]
+          overlays: [...page.overlays, ...overlays]
         })),
-        selectedOverlayId: overlay.id
+        selectedOverlayId: last.id
       }))
       applySearch()
+    },
+
+    beginRedactEdit: (pageId, overlays, words, selectId) => {
+      const wasDirty = Boolean(get().documents.find((doc) => doc.id === get().activeDocId)?.dirty)
+      const token = pushHistory('redact-edit')
+      if (token) redactDirty.set(token, wasDirty)
+      apply((state) => ({
+        documents: mapPage(state.documents, pageId, (page) =>
+          withoutWords({ ...page, overlays: [...page.overlays, ...overlays] }, words)
+        ),
+        selectedOverlayId: selectId ?? state.selectedOverlayId
+      }))
+      applySearch()
+      return token
+    },
+
+    updateOverlayQuiet: (pageId, overlay) => {
+      apply((state) => ({
+        documents: mapPage(state.documents, pageId, (page) => ({
+          ...page,
+          overlays: page.overlays.map((item) => (item.id === overlay.id ? overlay : item))
+        }))
+      }))
+      applySearch()
+    },
+
+    revertRedactEdit: (token) => {
+      const { activeDocId } = get()
+      const stack = activeDocId ? historyByDoc.get(activeDocId) : undefined
+      if (!stack?.includes(token as HistorySnapshot)) return
+      while (stack.includes(token as HistorySnapshot)) get().undo()
+      if (redactDirty.get(token) === false) {
+        apply((state) => ({
+          documents: state.documents.map((doc) => (doc.id === activeDocId ? { ...doc, dirty: false } : doc))
+        }))
+      }
+    },
+
+    redactRequest: null,
+    requestRedact: () => {
+      const { searchHits, searchIndex } = get()
+      const hit = searchHits[searchIndex]
+      if (!hit) return
+      if (hit.words.length === 0) {
+        set({ toast: '인식된 글자가 아닌 텍스트 상자입니다. 상자를 직접 고치세요.' })
+        return
+      }
+      set({
+        tool: 'redact',
+        pendingSignature: null,
+        selectedId: hit.pageId,
+        selectedOverlayId: null,
+        redactRequest: { pageId: hit.pageId, words: hit.words, nonce: Date.now() }
+      })
+    },
+    clearRedactRequest: () => set({ redactRequest: null }),
+
+    discardOverlay: (pageId, overlayId) => {
+      apply((state) => ({
+        documents: mapPage(state.documents, pageId, (page) => ({
+          ...page,
+          overlays: page.overlays.filter((item) => item.id !== overlayId)
+        })),
+        selectedOverlayId: state.selectedOverlayId === overlayId ? null : state.selectedOverlayId
+      }))
     },
 
     updateOverlay: (pageId, overlay) => {
@@ -563,14 +703,16 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     exportPdf: async (opts) => {
-      const { pages, selectedId } = get()
+      const { pages, selectedId, activeDocId } = get()
       const target = opts?.selectedOnly ? pages.filter((page) => page.id === selectedId) : pages
       if (target.length === 0) return
+      const wholeDoc = !opts?.selectedOnly && activeDocId
       set({ busy: true, status: 'PDF를 만드는 중' })
       try {
         const exported = await pagesToPdf(target, (status) => set({ status }))
         const defaultName = target.length === 1 ? `${fileStem(target[0].sourceName)}.pdf` : undefined
         const result = await window.api.savePdf(exported.data, defaultName)
+        if (result.saved && wholeDoc && result.path) markSaved(get, apply, wholeDoc, result.path)
         if (result.saved) set({ toast: pdfSavedToast(exported, 'PDF를 저장했습니다.') })
       } catch (error) {
         set({ toast: error instanceof Error ? error.message : '저장에 실패했습니다.' })
@@ -633,11 +775,22 @@ export const useStore = create<AppState>((set, get) => {
     setSearchQuery: (query) => {
       set({ searchQuery: query })
       window.clearTimeout(searchTimer)
-      searchTimer = window.setTimeout(() => applySearch(), 80)
+      searchTimer = window.setTimeout(() => {
+        searchTimer = 0
+        applySearch()
+      }, 80)
     },
 
     runSearch: () => {
+      window.clearTimeout(searchTimer)
+      searchTimer = 0
       applySearch()
+    },
+
+    flushSearch: () => {
+      if (!searchTimer) return false
+      get().runSearch()
+      return true
     },
 
     nextHit: () => {
@@ -710,15 +863,16 @@ function applySearch(): void {
 }
 
 function ocrSettled(page: PageItem): boolean {
-  if (page.ocrWords === undefined || !page.ocrSource) return false
-  return page.ocrSource === 'win' || page.ocrSource === 'tess'
+  if (page.ocrWords === undefined) return false
+  if (page.ocrUserFixed) return true
+  if (!page.ocrSource) return false
+  if (page.ocrSource !== 'win' && page.ocrSource !== 'tess') return false
+  return page.ocrRevision === OCR_REVISION
 }
 
 function canReplaceOcr(page: PageItem, imageUrl: string): boolean {
   if (page.imageUrl !== imageUrl) return false
-  if (page.ocrSource === 'win') return false
-  if (page.ocrSource === 'tess' && page.ocrWords !== undefined) return false
-  return true
+  return !ocrSettled(page)
 }
 
 async function pumpBackgroundOcr(): Promise<void> {
@@ -751,7 +905,13 @@ async function pumpBackgroundOcr(): Promise<void> {
             withMirroredPages(state, {
               documents: mapPage(state.documents, page.id, (item) =>
                 canReplaceOcr(item, imageUrl)
-                  ? { ...item, ocrText: result.text, ocrWords: result.words, ocrSource: result.source }
+                  ? {
+                      ...item,
+                      ocrText: result.text,
+                      ocrWords: result.words,
+                      ocrSource: result.source,
+                      ocrRevision: OCR_REVISION
+                    }
                   : item
               )
             })
@@ -765,7 +925,7 @@ async function pumpBackgroundOcr(): Promise<void> {
             withMirroredPages(state, {
               documents: mapPage(state.documents, page.id, (item) =>
                 canReplaceOcr(item, imageUrl)
-                  ? { ...item, ocrText: '', ocrWords: [], ocrSource: 'tess' }
+                  ? { ...item, ocrText: '', ocrWords: [], ocrSource: 'tess', ocrRevision: OCR_REVISION }
                   : item
               )
             })

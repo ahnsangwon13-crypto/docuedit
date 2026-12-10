@@ -64,6 +64,8 @@ interface Window {
     pathForFile?: (file: File) => string
     onOpenPaths: (callback: (paths: string[]) => void) => () => void
     setIdleWindow: (idle: boolean) => void
+    onCloseRequest?: (callback: () => void) => () => void
+    confirmClose?: () => void
     writeClipboard: (text: string) => boolean
     readClipboard: () => string
     hasClipboardImage: () => boolean
@@ -75,6 +77,7 @@ interface Window {
       height: number
       x: number
       y: number
+      stamp?: 'signature' | 'image'
     }) => { ok: boolean; fingerprint: string }
     readClipboardSignature?: () => {
       dataUrl: string
@@ -82,6 +85,7 @@ interface Window {
       height: number
       x: number
       y: number
+      stamp?: 'signature' | 'image'
     } | null
     clipboardImageFingerprint?: () => string
     getAppInfo?: () => Promise<AppInfo>
@@ -90,6 +94,7 @@ interface Window {
     onUpdateProgress?: (callback: (progress: UpdateProgress) => void) => () => void
     recognizeWindows?: (png: ArrayBuffer) => Promise<WinOcrResult | null>
     tessBaseUrl?: string
+    listFonts?: () => Promise<{ en: string; ko: string }[]>
     savePdf: (data: ArrayBuffer, defaultName?: string, overwritePath?: string, title?: string) => Promise<SaveResult>
     saveImages: (files: { name: string; data: ArrayBuffer }[], defaultName?: string) => Promise<SaveResult>
   }

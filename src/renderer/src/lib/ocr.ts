@@ -1,5 +1,6 @@
 import { createWorker, PSM, type Worker } from 'tesseract.js'
 import type { OcrWord } from '../types'
+import { correctPlaceWords } from './placeNames'
 import { loadImage } from './images'
 import { DEFAULT_ENGINE, recognizeGray } from './ocrEngine'
 import { rgbaToGray, type GrayImage } from './ocrImage'
@@ -199,8 +200,9 @@ async function recognizeWithWindowsPage(
     pageW / pngW,
     pageH / pngH
   )
-  const text = result.text.trim() || words.map((word) => word.text).join(' ')
-  return { text, words, source: 'win' }
+  const corrected = correctPlaceWords(words)
+  const text = corrected.map((word) => word.text).join(' ') || result.text.trim()
+  return { text, words: corrected, source: 'win' }
 }
 
 export async function recognizePage(
@@ -231,22 +233,24 @@ export async function recognizePage(
     '글자 인식이 너무 오래 걸려 중단했습니다.'
   )
   reportProgress('recognizing text', 1)
-  const words = scaleWords(result.words, pageW / loaded.srcW, pageH / loaded.srcH)
+  const words = correctPlaceWords(scaleWords(result.words, pageW / loaded.srcW, pageH / loaded.srcH))
   if (words.length === 0 && result.text.trim()) {
+    const raw = result.text.trim()
+    const fixed = correctPlaceWords([
+      {
+        text: raw,
+        x: 0,
+        y: 0,
+        width: Math.max(4, pageW),
+        height: Math.max(8, pageH),
+        space: true
+      }
+    ])
     return {
-      text: result.text,
+      text: fixed.map((word) => word.text).join(' ') || raw,
       source: 'tess',
-      words: [
-        {
-          text: result.text.trim(),
-          x: 0,
-          y: 0,
-          width: Math.max(4, pageW),
-          height: Math.max(8, pageH),
-          space: true
-        }
-      ]
+      words: fixed
     }
   }
-  return { text: result.text, words, source: 'tess' }
+  return { text: words.map((word) => word.text).join(' ') || result.text, words, source: 'tess' }
 }

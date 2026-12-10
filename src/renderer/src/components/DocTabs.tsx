@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useStore } from '../store'
+import { requestCloseDocument } from '../lib/unsaved'
 
 export function DocTabs() {
   const documents = useStore((s) => s.documents)
@@ -35,9 +36,14 @@ export function DocTabs() {
               className={`doc-tab${active ? ' active' : ''}`}
               role="tab"
               aria-selected={active}
-              title={doc.name}
+              title={doc.dirty ? `${doc.name} (저장하지 않음)` : doc.name}
               onClick={() => useStore.getState().selectDocument(doc.id)}
             >
+              {doc.dirty ? (
+                <span className="doc-tab-dirty" aria-label="저장하지 않음">
+                  ●
+                </span>
+              ) : null}
               <span className="doc-tab-name">{doc.name}</span>
               <button
                 type="button"
@@ -46,7 +52,7 @@ export function DocTabs() {
                 aria-label={`${doc.name} 닫기`}
                 onClick={(event) => {
                   event.stopPropagation()
-                  useStore.getState().closeDocument(doc.id)
+                  void requestCloseDocument(doc.id)
                 }}
               >
                 ×

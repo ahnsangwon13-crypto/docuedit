@@ -161,7 +161,18 @@ export function joinWords(words: OcrWord[]): string {
       continue
     }
     const gap = cur.x - (prev.x + prev.width)
-    const tight = gap <= Math.max(2, Math.min(prev.height, cur.height) * 0.22)
+    const em = Math.max(4, Math.min(prev.height, cur.height))
+    const prevHangul = /^[가-힣]+$/.test(prev.text)
+    const curHangul = /^[가-힣]+$/.test(cur.text)
+    const prevDigits = /^\d+$/.test(prev.text)
+    const curDigits = /^\d+$/.test(cur.text)
+    if ((prevDigits && curHangul) || (prevHangul && curDigits)) {
+      const unit = prevDigits && /^[동호층번가]$/.test(cur.text) && gap <= em * 0.55
+      text += unit ? cur.text : ` ${cur.text}`
+      continue
+    }
+    const name = prevHangul && curHangul && /^[가-힣]$/.test(prev.text) && /^[가-힣]{2,3}$/.test(cur.text)
+    const tight = gap <= em * (name ? 0.85 : prevHangul && curHangul ? 0.5 : 0.22)
     text += tight ? cur.text : ` ${cur.text}`
   }
   return text
