@@ -15,7 +15,8 @@
     4. Creates (or updates) release vX.Y.Z with both assets, not prerelease, marked latest.
        Apps fetch releases/latest/download/updates.json.
     5. Re-uploads the same updates.json to the v2.1.0 prerelease (the URL baked into 2.1.0-2.6.2).
-  Re-running for the same version replaces the assets (--clobber). Any failure stops the script.
+  Re-running for the same version is safe: assets with the same sha256 are skipped, changed ones are replaced.
+  Any failure stops the script. Assets are uploaded with curl because gh stalls on the 180MB installer here.
   Only release assets are uploaded; no source code is pushed.
 #>
 param(
@@ -78,18 +79,51 @@ Write-Utf8 $manifestPath ($manifest | ConvertTo-Json -Depth 8)
 $bodyPath = Join-Path $stage 'body.md'
 Write-Utf8 $bodyPath ((($notes | ForEach-Object { "- $_" }) -join "`n") + "`n")
 
-$ErrorActionPreference = 'Continue'
-& $gh release view $tag --repo $Repo --json tagName 2>&1 | Out-Null
-$exists = $LASTEXITCODE -eq 0
-$ErrorActionPreference = 'Stop'
-if ($exists) {
-  Write-Host "Release $tag exists; replacing assets"
-  Invoke-Gh release upload $tag $stagedSetup $manifestPath --repo $Repo --clobber
-  Invoke-Gh release edit $tag --repo $Repo --title "DocuEdit $version" --notes-file $bodyPath --prerelease=false --draft=false --latest
-} else {
-  Write-Host "Creating release $tag"
-  Invoke-Gh release create $tag $stagedSetup $manifestPath --repo $Repo --target main --title "DocuEdit $version" --notes-file $bodyPath --latest
+# Drafts are not returned by releases/tags/{tag}, so look the release up in the full list.
+function Get-ReleaseId ([string]$Tag) {
+  $lines = Invoke-Gh api "repos/$Repo/releases?per_page=100" --paginate --jq '.[] | {id, tag_name}'
+  foreach ($line in @($lines)) {
+    $release = $line | ConvertFrom-Json
+    if ($release.tag_name -eq $Tag) { return [long]$release.id }
+  }
+  return $null
 }
+
+# gh release upload stalls on large files behind the corporate proxy, so assets go up with curl.
+$token = (Invoke-Gh auth token | Out-String).Trim()
+function Send-Asset ([long]$ReleaseId, [string]$Path, [string]$Name) {
+  $digest = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLower()
+  $release = (Invoke-Gh api "repos/$Repo/releases/$ReleaseId" | Out-String) | ConvertFrom-Json
+  foreach ($asset in @($release.assets | Where-Object { $_.name -eq $Name })) {
+    if ($asset.state -eq 'uploaded' -and $asset.digest -eq $digest) {
+      Write-Host "  $Name already uploaded (same sha256), skipping"
+      return
+    }
+    Invoke-Gh api -X DELETE "repos/$Repo/releases/assets/$($asset.id)" | Out-Null
+  }
+  Write-Host "  uploading $Name ($((Get-Item -LiteralPath $Path).Length) bytes)"
+  $response = Join-Path $stage 'upload-response.json'
+  $code = curl.exe -k -sS -o $response -w '%{http_code}' -X POST `
+    -H "Authorization: Bearer $token" -H 'Content-Type: application/octet-stream' `
+    --data-binary "@$Path" "https://uploads.github.com/repos/$Repo/releases/$ReleaseId/assets?name=$Name"
+  if ($LASTEXITCODE -ne 0 -or $code -ne '201') { throw "Upload of $Name failed (curl exit $LASTEXITCODE, http $code): $(Get-Content -Raw $response -ErrorAction SilentlyContinue)" }
+  $uploaded = Get-Content -Raw -Encoding UTF8 $response | ConvertFrom-Json
+  if ($uploaded.name -ne $Name) { throw "GitHub stored $Name as $($uploaded.name)" }
+  if ($uploaded.digest -and $uploaded.digest -ne $digest) { throw "Digest mismatch for ${Name}: $($uploaded.digest) vs $digest" }
+}
+
+$releaseId = Get-ReleaseId $tag
+if ($releaseId) {
+  Write-Host "Release $tag exists (id $releaseId); updating assets"
+} else {
+  Write-Host "Creating draft release $tag"
+  Invoke-Gh release create $tag --repo $Repo --draft --target main --title "DocuEdit $version" --notes-file $bodyPath | Out-Null
+  $releaseId = Get-ReleaseId $tag
+  if (-not $releaseId) { throw "Could not find release $tag after creating it" }
+}
+Send-Asset $releaseId $stagedSetup $assetName
+Send-Asset $releaseId $manifestPath 'updates.json'
+Invoke-Gh release edit $tag --repo $Repo --title "DocuEdit $version" --notes-file $bodyPath --draft=false --prerelease=false --latest | Out-Null
 
 $assets = Invoke-Gh api "repos/$Repo/releases/tags/$tag" --jq '.assets[].browser_download_url'
 if (@($assets) -notcontains $url) { throw "Uploaded installer URL does not match manifest url $url. Assets: $assets" }
@@ -98,7 +132,9 @@ $latest = Invoke-Gh api "repos/$Repo/releases/latest" --jq '.tag_name'
 if ($latest -ne $tag) { throw "releases/latest is $latest, expected $tag" }
 
 Write-Host "Updating $ShimTag shim manifest"
-Invoke-Gh release upload $ShimTag $manifestPath --repo $Repo --clobber
+$shimId = Get-ReleaseId $ShimTag
+if (-not $shimId) { throw "Shim release $ShimTag not found" }
+Send-Asset $shimId $manifestPath 'updates.json'
 
 Remove-Item -Force $stagedSetup
 Write-Host "Published $tag"
