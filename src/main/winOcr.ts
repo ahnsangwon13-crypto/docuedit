@@ -3,7 +3,6 @@ import { existsSync } from 'fs'
 import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import SCRIPT from '../../scripts/win-ocr-worker.ps1?raw'
 import { readPage, type PassRequest } from './winOcrPage'
 
 export interface WinOcrWord {
@@ -36,6 +35,9 @@ interface ReadyState {
 interface ParsedPass extends WinOcrResult {
   width: number
   height: number
+  bgShare?: number
+  inkShare?: number
+  cleaned?: number
 }
 
 let state: ReadyState | null = null
@@ -52,6 +54,9 @@ function parseResult(line: string): ParsedPass | null {
     error?: string
     width?: number
     height?: number
+    bgShare?: number
+    inkShare?: number
+    cleaned?: number
     lines?: Array<{ text?: string; words?: WinOcrWord | WinOcrWord[] }> | { text?: string; words?: WinOcrWord | WinOcrWord[] }
   }
   if (!data.ok) return null
@@ -76,7 +81,15 @@ function parseResult(line: string): ParsedPass | null {
     }
     rowIndex += 1
   }
-  return { text: texts.join('\n'), words, width: Number(data.width) || 0, height: Number(data.height) || 0 }
+  return {
+    text: texts.join('\n'),
+    words,
+    width: Number(data.width) || 0,
+    height: Number(data.height) || 0,
+    bgShare: Number(data.bgShare) || 0,
+    inkShare: Number(data.inkShare) || 0,
+    cleaned: Number(data.cleaned) || 0
+  }
 }
 
 function pump(current: ReadyState): void {
@@ -117,26 +130,23 @@ function pump(current: ReadyState): void {
 function scriptCandidates(): string[] {
   const resources = process.resourcesPath || ''
   return [
+    join(__dirname, '../win-ocr-worker.ps1'),
     resources ? join(resources, 'win-ocr-worker.ps1') : '',
     join(__dirname, '../../scripts/win-ocr-worker.ps1'),
     join(__dirname, '../scripts/win-ocr-worker.ps1')
   ].filter((file) => file.length > 0 && existsSync(file))
 }
 
-async function scriptFile(): Promise<string> {
-  const existing = scriptCandidates()[0]
-  if (existing) return existing
-  const file = join(tmpdir(), 'docuedit-win-ocr.ps1')
-  await writeFile(file, SCRIPT, 'utf8')
-  return file
+function scriptFile(): string | null {
+  return scriptCandidates()[0] ?? null
 }
 
 function startWorker(): Promise<ReadyState | null> {
   if (state && !state.failed) return Promise.resolve(state)
   if (starting) return starting
-  starting = scriptFile().then(
-    (file) =>
-      new Promise<ReadyState | null>((resolve) => {
+  const file = scriptFile()
+  if (!file) return Promise.resolve(null)
+  starting = new Promise<ReadyState | null>((resolve) => {
     const child = spawn(
       'powershell.exe',
       ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', file],
@@ -179,8 +189,7 @@ function startWorker(): Promise<ReadyState | null> {
     setTimeout(() => {
       if (!state) fail()
     }, 12_000)
-      })
-  ).finally(() => {
+  }).finally(() => {
     starting = null
   })
   return starting
@@ -193,15 +202,55 @@ function send(worker: ReadyState, request: string): Promise<ParsedPass | null> {
   })
 }
 
+export function warmupWindowsOcr(): void {
+  if (process.platform !== 'win32') return
+  void startWorker().catch(() => undefined)
+}
+
+/**
+ * Long edge of the first page pass. The renderer sends the full page raster; reading it whole at this size
+ * scored best (scripts/win-ocr-test/raster.ts), while line re-reads crop the full-resolution pixels.
+ */
+const FIRST_PASS_EDGE = 2800
+
+function imageEdge(bytes: Uint8Array): number {
+  if (bytes.length < 24) return 0
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (bytes[0] === 0x89 && bytes[1] === 0x50) {
+    return Math.max(view.getUint32(16), view.getUint32(20))
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2
+    while (i + 9 < bytes.length) {
+      if (bytes[i] !== 0xff) break
+      const marker = bytes[i + 1]
+      if (marker === 0xd9 || marker === 0xda) break
+      const len = view.getUint16(i + 2)
+      if (len < 2) break
+      if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb)) {
+        return Math.max(view.getUint16(i + 5), view.getUint16(i + 7))
+      }
+      i += 2 + len
+    }
+  }
+  return 0
+}
+
+function isJpegBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8
+}
+
 export async function recognizeWithWindows(png: Uint8Array): Promise<WinOcrResult | null> {
   const worker = await startWorker()
   if (!worker) return null
   const dir = await mkdtemp(join(tmpdir(), 'docuedit-ocr-'))
-  const file = join(dir, 'page.png')
+  const file = join(dir, isJpegBytes(png) ? 'page.jpg' : 'page.png')
   try {
     await writeFile(file, png)
     if (!worker.passes) return await send(worker, file)
-    const read = await readPage((req: PassRequest) => send(worker, JSON.stringify({ path: file, ...req })))
+    const edge = imageEdge(png)
+    const baseScale = edge > FIRST_PASS_EDGE ? FIRST_PASS_EDGE / edge : 1
+    const read = await readPage((req: PassRequest) => send(worker, JSON.stringify({ path: file, ...req })), { baseScale })
     if (!read) return null
     const lines: string[][] = []
     for (const word of read.words) (lines[word.line] ??= []).push(word.text)

@@ -32,14 +32,14 @@ export async function startWorker(): Promise<Worker> {
   const run = (path: string, req: PassRequest): Promise<OcrPass | null> => {
     const job = chain.then(async () => {
       const reply = next()
-      child.stdin.write(`${JSON.stringify({ path, scale: req.scale, scaleY: req.scaleY, pad: req.pad, gamma: req.gamma, crop: req.crop })}\n`)
+      child.stdin.write(`${JSON.stringify({ path, scale: req.scale, scaleY: req.scaleY, pad: req.pad, gamma: req.gamma, clean: req.clean, crop: req.crop })}\n`)
       const data = JSON.parse(await reply)
       if (!data.ok) return null
       const rows = Array.isArray(data.lines) ? data.lines : data.lines ? [data.lines] : []
       const words = rows.flatMap((row: { words?: unknown }) =>
         Array.isArray(row.words) ? row.words : row.words ? [row.words] : []
       )
-      return { width: data.width, height: data.height, words }
+      return { width: data.width, height: data.height, bgShare: Number(data.bgShare) || 0, inkShare: Number(data.inkShare) || 0, cleaned: Number(data.cleaned) || 0, words }
     })
     chain = job.catch(() => null)
     return job

@@ -11,6 +11,7 @@ interface UpdateNotice {
   version: string
   notes: string[]
   history: UpdateHistoryEntry[]
+  fast?: boolean
 }
 
 interface UpdateDialogProps {
@@ -82,7 +83,10 @@ export function UpdateDialog({ offer, onLater }: UpdateDialogProps) {
         aria-labelledby="update-title"
       >
         <h2 id="update-title">새로운 업데이트가 있습니다. 업데이트를 진행하시겠습니까?</h2>
-        <p className="update-version">버전 {offer.version}</p>
+        <p className="update-version">
+          버전 {offer.version}
+          {offer.fast ? ' · 설치 창 없이 바로 적용됩니다' : ''}
+        </p>
         {offer.notes.length > 0 ? (
           <div className="update-section">
             <p className="update-label">이번 변경</p>
@@ -111,10 +115,16 @@ export function UpdateDialog({ offer, onLater }: UpdateDialogProps) {
         ) : null}
         {installing ? (
           <p className="update-status">
-            {percent == null
-              ? '설치 파일을 받는 중…'
-              : `설치 파일을 받는 중… ${percent}%${progress ? ` (${formatBytes(progress.received)})` : ''}`}
+            {offer.fast
+              ? percent == null || percent >= 100
+                ? '업데이트를 적용하고 다시 시작하는 중…'
+                : `업데이트를 받는 중… ${percent}%`
+              : percent == null
+                ? '설치 파일을 받는 중…'
+                : `설치 파일을 받는 중… ${percent}%${progress ? ` (${formatBytes(progress.received)})` : ''}`}
           </p>
+        ) : offer.fast ? (
+          <p className="update-status">나중에를 눌러도 다음 실행 시 자동으로 적용됩니다.</p>
         ) : null}
         {failed ? <p className="modal-error">업데이트를 받지 못했습니다. 나중에 다시 실행하면 확인할 수 있습니다.</p> : null}
         <div className="modal-actions">
@@ -122,7 +132,7 @@ export function UpdateDialog({ offer, onLater }: UpdateDialogProps) {
             나중에
           </button>
           <button type="button" className="primary" onClick={() => void install()} disabled={installing}>
-            {installing ? '받는 중' : '업데이트'}
+            {installing ? (offer.fast ? '적용 중' : '받는 중') : offer.fast ? '지금 적용' : '업데이트'}
           </button>
         </div>
       </div>

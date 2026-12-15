@@ -146,34 +146,18 @@ export function selectionFromDrag(
   }
 }
 
+/**
+ * Selected words as text. Word spacing comes from `space`, set when the page is read (spaceBetween in
+ * placeNames.ts); an OCR word boundary without it is a space.
+ */
 export function joinWords(words: OcrWord[]): string {
   if (words.length === 0) return ''
   let text = words[0].text
   for (let i = 1; i < words.length; i += 1) {
     const prev = words[i - 1]
     const cur = words[i]
-    if (!sameLine(prev, cur)) {
-      text += `\n${cur.text}`
-      continue
-    }
-    if (cur.space !== undefined) {
-      text += cur.space ? ` ${cur.text}` : cur.text
-      continue
-    }
-    const gap = cur.x - (prev.x + prev.width)
-    const em = Math.max(4, Math.min(prev.height, cur.height))
-    const prevHangul = /^[가-힣]+$/.test(prev.text)
-    const curHangul = /^[가-힣]+$/.test(cur.text)
-    const prevDigits = /^\d+$/.test(prev.text)
-    const curDigits = /^\d+$/.test(cur.text)
-    if ((prevDigits && curHangul) || (prevHangul && curDigits)) {
-      const unit = prevDigits && /^[동호층번가]$/.test(cur.text) && gap <= em * 0.55
-      text += unit ? cur.text : ` ${cur.text}`
-      continue
-    }
-    const name = prevHangul && curHangul && /^[가-힣]$/.test(prev.text) && /^[가-힣]{2,3}$/.test(cur.text)
-    const tight = gap <= em * (name ? 0.85 : prevHangul && curHangul ? 0.5 : 0.22)
-    text += tight ? cur.text : ` ${cur.text}`
+    if (!sameLine(prev, cur)) text += `\n${cur.text}`
+    else text += cur.space === false ? cur.text : ` ${cur.text}`
   }
   return text
 }

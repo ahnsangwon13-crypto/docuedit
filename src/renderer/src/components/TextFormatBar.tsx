@@ -3,6 +3,20 @@ import { MAX_TEXT_FONT, MIN_TEXT_FONT, type TextOverlay } from '../types'
 import { useStore } from '../store'
 import { useKoreanFonts } from '../lib/fonts'
 import { rememberFontFamily } from '../lib/textMetrics'
+import { IconAlignCenter, IconAlignLeft, IconAlignRight } from './icons'
+
+const ALIGN_OPTIONS = [
+  { value: 'left', label: '왼쪽 정렬', Icon: IconAlignLeft },
+  { value: 'center', label: '가운데 정렬', Icon: IconAlignCenter },
+  { value: 'right', label: '오른쪽 정렬', Icon: IconAlignRight }
+] as const
+
+const TEXT_COLORS = [
+  { value: '#111827', label: '검정' },
+  { value: '#1d4ed8', label: '파랑' },
+  { value: '#dc2626', label: '빨강' },
+  { value: '#15803d', label: '초록' }
+] as const
 
 function patchSelectedText(partial: Partial<TextOverlay>): void {
   const state = useStore.getState()
@@ -33,6 +47,7 @@ export function OverlayTextToolbar({
   const page = useStore((s) => s.pages.find((item) => item.id === s.selectedId))
   const fonts = useKoreanFonts()
   if (!page) return null
+  const align = overlay.align ?? 'left'
 
   return (
     <div
@@ -101,6 +116,58 @@ export function OverlayTextToolbar({
       >
         B
       </button>
+      <span className="overlay-tb-sep" aria-hidden="true" />
+      <div className="color-swatches" role="group" aria-label="글자 색">
+        {TEXT_COLORS.map((swatch) => (
+          <button
+            key={swatch.value}
+            type="button"
+            className={`color-dot${overlay.color.toLowerCase() === swatch.value ? ' active' : ''}`}
+            style={{ background: swatch.value }}
+            title={`글자 색: ${swatch.label}`}
+            aria-label={`글자 색 ${swatch.label}`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => patchSelectedText({ color: swatch.value })}
+          />
+        ))}
+        <input
+          type="color"
+          className="color-picker"
+          aria-label="직접 색상 선택"
+          title="다른 글자 색 선택"
+          value={/^#[0-9a-f]{6}$/i.test(overlay.color) ? overlay.color : '#111827'}
+          onChange={(event) => patchSelectedText({ color: event.target.value })}
+        />
+      </div>
+      <span className="overlay-tb-sep" aria-hidden="true" />
+      <button
+        type="button"
+        className={overlay.fillBg ? 'active' : ''}
+        title="글상자 배경 흰색 채우기"
+        aria-pressed={overlay.fillBg}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => patchSelectedText({ fillBg: !overlay.fillBg })}
+      >
+        배경
+      </button>
+      <span className="overlay-tb-sep" aria-hidden="true" />
+      <div className="align-group" role="group" aria-label="정렬">
+        {ALIGN_OPTIONS.map(({ value, label, Icon }) => (
+          <button
+            key={value}
+            type="button"
+            className={`align-btn${align === value ? ' active' : ''}`}
+            title={label}
+            aria-label={label}
+            aria-pressed={align === value}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => patchSelectedText({ align: value })}
+          >
+            <Icon />
+          </button>
+        ))}
+      </div>
+      <span className="overlay-tb-sep" aria-hidden="true" />
       <button
         type="button"
         className="danger"

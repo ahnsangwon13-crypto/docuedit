@@ -19,6 +19,33 @@ function Icon({ size = 18, children }: { size?: number; children: ReactNode }) {
   )
 }
 
+export const IconAlignLeft = () => (
+  <Icon size={16}>
+    <path d="M4 6h16" />
+    <path d="M4 10h10" />
+    <path d="M4 14h16" />
+    <path d="M4 18h10" />
+  </Icon>
+)
+
+export const IconAlignCenter = () => (
+  <Icon size={16}>
+    <path d="M4 6h16" />
+    <path d="M7 10h10" />
+    <path d="M4 14h16" />
+    <path d="M7 18h10" />
+  </Icon>
+)
+
+export const IconAlignRight = () => (
+  <Icon size={16}>
+    <path d="M4 6h16" />
+    <path d="M10 10h10" />
+    <path d="M4 14h16" />
+    <path d="M10 18h10" />
+  </Icon>
+)
+
 export const IconOpen = () => (
   <Icon>
     <path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" />
@@ -158,5 +185,62 @@ export const IconClose = ({ size = 16 }: { size?: number }) => (
   <Icon size={size}>
     <path d="M7 7l10 10" />
     <path d="M17 7L7 17" />
+  </Icon>
+)
+
+export const IconPrint = () => (
+  <Icon>
+    <path d="M6.5 8.5V4.5h11v4" />
+    <path d="M6.5 16.5H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-1.5" />
+    <rect x="6.5" y="13.5" width="11" height="6" rx="1" />
+  </Icon>
+)
+
+export const IconRedo = () => (
+  <Icon>
+    <path d="M15.5 13.5L20 9l-4.5-4.5" />
+    <path d="M20 9H9a5 5 0 0 0 0 10h3.5" />
+  </Icon>
+)
+
+export const IconMask = () => (
+  <Icon>
+    <rect x="3.5" y="7" width="17" height="10" rx="2" fill="currentColor" fillOpacity="0.22" />
+    <path d="M6.5 12h11" />
+  </Icon>
+)
+
+export const IconCrop = () => (
+  <Icon>
+    <path d="M7 3.5V17h13.5" />
+    <path d="M3.5 7H17v13.5" />
+  </Icon>
+)
+
+export const IconRegionOcr = () => (
+  <Icon>
+    <path d="M4.5 8.5V5.5a1 1 0 0 1 1-1h3" />
+    <path d="M15.5 4.5h3a1 1 0 0 1 1 1v3" />
+    <path d="M4.5 15.5v3a1 1 0 0 0 1 1h3" />
+    <path d="M15.5 19.5h3a1 1 0 0 0 1-1v-3" />
+    <path d="M8.5 10h7" />
+    <path d="M12 10v5" />
+  </Icon>
+)
+
+export const IconCopyText = () => (
+  <Icon>
+    <rect x="8.5" y="7.5" width="11" height="12.5" rx="1.8" />
+    <path d="M15.5 7.5V5.8A1.8 1.8 0 0 0 13.7 4H6.3A1.8 1.8 0 0 0 4.5 5.8v9.4A1.8 1.8 0 0 0 6.3 17h2.2" />
+    <path d="M11.5 11.5h5" />
+    <path d="M11.5 15h3.5" />
+  </Icon>
+)
+
+export const IconHelp = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M9.5 9.5a2.5 2.5 0 0 1 4.6 1.3c0 1.4-2.1 1.8-2.1 3" />
+    <circle cx="12" cy="16.8" r="0.6" fill="currentColor" />
   </Icon>
 )

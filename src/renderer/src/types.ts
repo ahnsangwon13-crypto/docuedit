@@ -8,7 +8,7 @@ export type DocType =
   | 'contract'
   | 'other'
 
-export type Tool = 'select' | 'text' | 'sign' | 'redact'
+export type Tool = 'select' | 'text' | 'sign' | 'redact' | 'mask' | 'crop' | 'regionOcr'
 
 export interface OcrWord {
   text: string
@@ -35,6 +35,7 @@ export interface TextOverlay {
   bold: boolean
   color: string
   fillBg: boolean
+  align?: 'left' | 'center' | 'right'
   /** Grow width with typed text. Font size stays fixed. */
   fitWidth?: boolean
 }
@@ -70,6 +71,8 @@ export interface EraseOverlay {
   width: number
   height: number
   color: string
+  /** True for user-placed redaction/mask rectangles (selectable, movable, resizable). */
+  mask?: boolean
 }
 
 export type Overlay = TextOverlay | SignatureOverlay | ImageOverlay | EraseOverlay

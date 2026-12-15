@@ -12,6 +12,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import type { PageItem } from '../types'
 import { useStore } from '../store'
+import { BLANK_IMAGE, useThumbnail } from '../lib/thumbs'
 
 function reorderGroup(ids: string[], group: string[], overId: string): string[] {
   const groupSet = new Set(group)
@@ -42,6 +43,7 @@ function OverviewCard({
   onOpen: (id: string) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: page.id })
+  const thumb = useThumbnail(page.imageUrl)
 
   return (
     <button
@@ -55,7 +57,12 @@ function OverviewCard({
       {...attributes}
       {...listeners}
     >
-      <img src={page.imageUrl} alt={`${index + 1}페이지`} draggable={false} />
+      <img
+        src={thumb ?? BLANK_IMAGE}
+        alt={`${index + 1}페이지`}
+        draggable={false}
+        style={{ aspectRatio: `${page.width} / ${page.height}` }}
+      />
       <span>{index + 1}</span>
     </button>
   )
@@ -145,7 +152,48 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
 
   return (
     <div className="overview" role="listbox" aria-label="전체 페이지" aria-multiselectable="true">
-      <p className="overview-hint">Ctrl로 여러 장, Shift로 범위를 고른 뒤 끌어다 놓으면 같이 이동합니다.</p>
+      <div className="overview-toolbar">
+        <p className="overview-hint">Ctrl로 여러 장, Shift로 범위를 고른 뒤 끌어다 놓거나 아래 작업으로 한 번에 처리할 수 있습니다.</p>
+        <div className="overview-actions">
+          <span className="overview-count">{selected.length}장 선택됨</span>
+          <button
+            type="button"
+            onClick={() => setSelected(selected.length === pages.length ? (pages[0] ? [pages[0].id] : []) : pages.map((p) => p.id))}
+          >
+            {selected.length === pages.length ? '선택 해제' : '전체 선택'}
+          </button>
+          <button
+            type="button"
+            disabled={selected.length === 0}
+            onClick={() => void useStore.getState().rotatePages(selected, 'left')}
+          >
+            왼쪽 회전
+          </button>
+          <button
+            type="button"
+            disabled={selected.length === 0}
+            onClick={() => void useStore.getState().rotatePages(selected, 'right')}
+          >
+            오른쪽 회전
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={selected.length === 0}
+            onClick={() => void useStore.getState().exportSelectedPagesPdf(selected)}
+          >
+            선택 PDF 추출
+          </button>
+          <button
+            type="button"
+            className="danger"
+            disabled={selected.length === 0}
+            onClick={() => useStore.getState().deletePages(selected)}
+          >
+            선택 삭제
+          </button>
+        </div>
+      </div>
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}

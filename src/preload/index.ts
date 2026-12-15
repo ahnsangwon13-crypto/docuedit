@@ -52,6 +52,9 @@ contextBridge.exposeInMainWorld('api', {
   pathForFile: (file: File) => {
     try {
       const filePath = webUtils.getPathForFile(file)
+      if (typeof filePath === 'string' && filePath.toLowerCase().endsWith('.pdf')) {
+        ipcRenderer.send('fs:allowDroppedPdf', filePath)
+      }
       return typeof filePath === 'string' ? filePath : ''
     } catch {
       return ''
@@ -127,5 +130,47 @@ contextBridge.exposeInMainWorld('api', {
         data: Array.from(new Uint8Array(file.data))
       })),
       defaultName
-    )
+    ),
+  printPages: (pages: { data: ArrayBuffer; landscape: boolean }[], title?: string) =>
+    ipcRenderer.invoke(
+      'doc:print',
+      pages.map((page) => ({
+        data: new Uint8Array(page.data),
+        landscape: page.landscape
+      })),
+      title
+    ) as Promise<{ printed: boolean; cancelled?: boolean; error?: string }>,
+  checkRecovery: () =>
+    ipcRenderer.invoke('recovery:check') as Promise<{
+      savedAt: number
+      docCount: number
+      pageCount: number
+      names: string[]
+    } | null>,
+  saveRecovery: (payload: {
+    activeDocId: string | null
+    documents: unknown[]
+    newImages: Array<{ file: string; data: Uint8Array }>
+  }) => ipcRenderer.invoke('recovery:save', payload) as Promise<boolean>,
+  loadRecovery: () =>
+    ipcRenderer.invoke('recovery:load') as Promise<{
+      activeDocId: string | null
+      documents: Array<{
+        id: string
+        name: string
+        savedPath?: string
+        selectedId: string | null
+        pages: Array<{
+          id: string
+          sourceName: string
+          width: number
+          height: number
+          docType: string
+          overlays: unknown[]
+          mime: string
+          data: Uint8Array
+        }>
+      }>
+    } | null>,
+  clearRecovery: () => ipcRenderer.invoke('recovery:clear') as Promise<boolean>
 })

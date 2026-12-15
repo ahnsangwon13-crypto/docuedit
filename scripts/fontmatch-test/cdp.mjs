@@ -1,5 +1,5 @@
 // Minimal Chrome DevTools Protocol client for a DocuEdit dev instance started with --remote-debugging-port.
-export async function connect(port = 9334) {
+export async function connect(port = Number(process.env.FONTMATCH_PORT) || 9334) {
   let target = null
   for (let i = 0; i < 60 && !target; i += 1) {
     try {

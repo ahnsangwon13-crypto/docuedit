@@ -15,6 +15,12 @@ export interface OcrBox {
 export interface OcrPass {
   width: number
   height: number
+  /** Share of light gray or tinted watermark/security-pattern pixels on the full page. */
+  bgShare?: number
+  /** Share of dark neutral text ink pixels on the full page. */
+  inkShare?: number
+  /** Clean threshold actually applied on this pass (when auto-detected or requested). */
+  cleaned?: number
   words: OcrBox[]
 }
 
@@ -26,6 +32,8 @@ export interface PassRequest {
   pad?: number
   /** Darkens anti-aliased pixels: v' = v^gamma on 0..1. */
   gamma?: number
+  /** Drops light gray (>= clean) and tinted watermark pixels to white while preserving dark text. */
+  clean?: number
   crop?: { x: number; y: number; width: number; height: number }
 }
 
@@ -61,12 +69,16 @@ export interface ReadResult {
 /** Glyph heights (output px) Windows OCR reads best; measured on scripts/win-ocr-test samples. */
 const SMALL_GLYPH = 24
 const PAGE_GLYPH = 30
-const RETRY_GLYPHS = [18, 22, 26, 15, 31]
+const RETRY_GLYPHS = [22, 26, 18]
 const RETRY_PAD = 24
 const MAX_PAGE_EDGE = 4200
-const MAX_RETRIES = 16
-/** Darkening anti-aliased edges keeps short strokes (the bar of ㅓ in 처) visible to the engine. */
+const MAX_RETRIES = 8
+/** Darkening anti-aliased edges keeps short strokes (the bar of ㅓ in 처, middle bar of ㅌ, hyphens) visible to the engine. */
 const INK_GAMMA = 2
+/** Center threshold (0..255) for soft watermark/security-pattern removal at source resolution before downscaling. */
+const WATERMARK_CLEAN = 175
+const WATERMARK_BG_MIN = 0.05
+const WATERMARK_INK_MIN = 0.002
 
 const HANGUL = /[가-힣]/
 const HANGUL_ONLY = /^[가-힣]+$/
@@ -329,21 +341,45 @@ export async function readPage(run: RunPass, options: ReadOptions = {}): Promise
   const started = now()
   const base = options.baseScale ?? 1
   const gamma = options.gamma ?? INK_GAMMA
-  const first = await run({ scale: base, gamma })
+  const first = await run({ scale: base, gamma, clean: -1 })
   if (!first) return null
   let passes = 1
   let page = first
+  let pageClean = first.cleaned ?? 0
+  let pageGamma = gamma
   const size = { width: first.width, height: first.height }
+  const longEdge = Math.max(size.width, size.height)
 
-  const lines1 = groupLines(first.words)
+  // Safety net: if auto-clean dropped faint ink and returned suspiciously few words, compare against uncleaned.
+  if (pageClean > 0 && (first.words.length < 30 || pageScore(first.words) < 80)) {
+    const raw = await run({ scale: base, gamma, clean: 0 })
+    passes += 1
+    if (raw && pageScore(raw.words) > pageScore(page.words)) {
+      page = raw
+      pageClean = 0
+      pageGamma = gamma
+    }
+  }
+
+  // Moderate watermark/tinted background (5-8%) on high-res scans: compare a cleaned pass and keep whichever scores higher.
+  if (pageClean === 0 && longEdge >= 1800 && (first.bgShare ?? 0) >= WATERMARK_BG_MIN && (first.inkShare ?? 0) >= WATERMARK_INK_MIN) {
+    const cleaned = await run({ scale: base, gamma, clean: WATERMARK_CLEAN })
+    passes += 1
+    if (cleaned && pageScore(cleaned.words) > pageScore(page.words)) {
+      page = cleaned
+      pageGamma = gamma
+      pageClean = WATERMARK_CLEAN
+    }
+  }
+
+  const lines1 = groupLines(page.words)
   const glyph = median(lines1.filter((l) => l.words.some((w) => HANGUL.test(w.text))).map((l) => glyphHeight(l.words)))
   if (glyph > 0 && glyph * base < SMALL_GLYPH) {
-    const edge = Math.max(size.width, size.height)
-    const scale = Math.min(base * Math.min(2.5, PAGE_GLYPH / (glyph * base)), MAX_PAGE_EDGE / edge)
+    const scale = Math.min(base * Math.min(3, PAGE_GLYPH / (glyph * base)), MAX_PAGE_EDGE / longEdge)
     if (scale > base * 1.15) {
-      const second = await run({ scale, gamma })
+      const second = await run({ scale, gamma: pageGamma, clean: pageClean || undefined })
       passes += 1
-      if (second && pageScore(second.words) > pageScore(first.words)) page = second
+      if (second && pageScore(second.words) > pageScore(page.words)) page = second
     }
   }
 
@@ -352,7 +388,7 @@ export async function readPage(run: RunPass, options: ReadOptions = {}): Promise
   const regions = findRepairs(lines).slice(0, MAX_RETRIES)
   let retried = 0
   let repaired = 0
-  const budget = options.budgetMs ?? 6000
+  const budget = options.budgetMs ?? 1800
   let nextId = Math.max(0, ...words.map((w) => w.line)) + 1
   for (const region of regions) {
     if (now() - started > budget) break
@@ -361,9 +397,10 @@ export async function readPage(run: RunPass, options: ReadOptions = {}): Promise
     let best = before
     let bestScore = plausibility(before)
     const crop = cropFor(region, lines, size)
+    let settled = false
     for (const target of RETRY_GLYPHS) {
       const scale = target / Math.max(1, region.glyph)
-      const pass = await run({ scale, pad: RETRY_PAD, gamma, crop })
+      const pass = await run({ scale, pad: RETRY_PAD, gamma: pageGamma, clean: pageClean || undefined, crop })
       passes += 1
       if (!pass) continue
       const got = pass.words.filter((w) => insideRegion(w, region))
@@ -373,8 +410,29 @@ export async function readPage(run: RunPass, options: ReadOptions = {}): Promise
         bestScore = score
       }
       const rows = groupLines(best)
-      if (best !== before && rows.length === 1 && !suspicious(rows[0])) break
+      if (best !== before && rows.length === 1 && !suspicious(rows[0])) {
+        settled = true
+        break
+      }
       if (now() - started > budget) break
+    }
+    // Localized watermark or stamp overlapping a single line on an otherwise clean high-res page.
+    if (!settled && pageClean === 0 && longEdge >= 1800 && now() - started <= budget) {
+      for (const target of [24, 30]) {
+        const scale = target / Math.max(1, region.glyph)
+        const pass = await run({ scale, pad: RETRY_PAD, gamma, clean: WATERMARK_CLEAN, crop })
+        passes += 1
+        if (!pass) continue
+        const got = pass.words.filter((w) => insideRegion(w, region))
+        const score = plausibility(got)
+        if (score > bestScore) {
+          best = got
+          bestScore = score
+        }
+        const rows = groupLines(best)
+        if (best !== before && rows.length === 1 && !suspicious(rows[0])) break
+        if (now() - started > budget) break
+      }
     }
     if (best === before) continue
     repaired += 1

@@ -1,4 +1,5 @@
-import { app, ipcMain } from 'electron'
+import { ipcMain } from 'electron'
+import { currentAppVersion } from './bundle'
 
 export const APP_NAME = 'DocuEdit'
 export const APP_AUTHOR = 'Sang-won Ahn'
@@ -18,7 +19,7 @@ export interface AppInfo {
 export function getAppInfo(): AppInfo {
   return {
     name: APP_NAME,
-    version: app.getVersion(),
+    version: currentAppVersion(),
     author: APP_AUTHOR,
     copyright: APP_COPYRIGHT,
     electron: process.versions.electron,

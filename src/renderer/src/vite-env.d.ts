@@ -49,6 +49,7 @@ interface UpdateNotice {
   version: string
   notes: string[]
   history: UpdateHistoryEntry[]
+  fast?: boolean
 }
 
 interface UpdateProgress {
@@ -97,5 +98,40 @@ interface Window {
     listFonts?: () => Promise<{ en: string; ko: string }[]>
     savePdf: (data: ArrayBuffer, defaultName?: string, overwritePath?: string, title?: string) => Promise<SaveResult>
     saveImages: (files: { name: string; data: ArrayBuffer }[], defaultName?: string) => Promise<SaveResult>
+    printPages?: (
+      pages: { data: ArrayBuffer; landscape: boolean }[],
+      title?: string
+    ) => Promise<{ printed: boolean; cancelled?: boolean; error?: string }>
+    checkRecovery?: () => Promise<{
+      savedAt: number
+      docCount: number
+      pageCount: number
+      names: string[]
+    } | null>
+    saveRecovery?: (payload: {
+      activeDocId: string | null
+      documents: unknown[]
+      newImages: Array<{ file: string; data: Uint8Array }>
+    }) => Promise<boolean>
+    loadRecovery?: () => Promise<{
+      activeDocId: string | null
+      documents: Array<{
+        id: string
+        name: string
+        savedPath?: string
+        selectedId: string | null
+        pages: Array<{
+          id: string
+          sourceName: string
+          width: number
+          height: number
+          docType: string
+          overlays: unknown[]
+          mime: string
+          data: Uint8Array
+        }>
+      }>
+    } | null>
+    clearRecovery?: () => Promise<boolean>
   }
 }

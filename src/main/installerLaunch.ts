@@ -3,7 +3,7 @@
  * `start` detaches it from Electron's job so quitting DocuEdit does not kill the installer.
  * The Setup exe receives no arguments — never `/S`.
  */
-export function installerLaunch(exePath: string): { command: string; args: string[] } {
+export function installerLaunch(exePath: string): { command: string; args: string[]; verbatim: true } {
   if (!exePath || exePath.includes('\0') || exePath.includes('"')) {
     throw new Error('installer path')
   }
@@ -13,6 +13,8 @@ export function installerLaunch(exePath: string): { command: string; args: strin
   }
   return {
     command: process.env.ComSpec || 'cmd.exe',
-    args
+    args,
+    // Node would escape the quotes as \" which cmd does not understand, and the installer would never start.
+    verbatim: true
   }
 }

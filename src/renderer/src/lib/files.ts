@@ -1,9 +1,14 @@
 import type { PageItem } from '../types'
 import { fileToImageUrl } from './images'
-import { PdfPasswordCancelled, pdfFileToPages } from './pdf'
+import { PdfPasswordCancelled, pdfFileToPages, type PdfPageImage } from './pdf'
+import { OCR_REVISION } from './placeNames'
+
+export function isPdfFile(file: File): boolean {
+  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+}
 
 function isPdf(file: File): boolean {
-  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+  return isPdfFile(file)
 }
 
 function isImage(file: File): boolean {
@@ -77,11 +82,70 @@ export function fileLabel(name: string): string {
   return base || '이름 없음'
 }
 
+export interface PageGroup {
+  name: string
+  pages: PageItem[]
+  savedPath?: string
+  file?: File
+}
+
+function toPageItem(fileName: string, item: PdfPageImage): PageItem {
+  return {
+    id: crypto.randomUUID(),
+    sourceName: fileName,
+    imageUrl: item.url,
+    width: item.width,
+    height: item.height,
+    docType: 'other',
+    overlays: [],
+    ...(item.ocrWords
+      ? {
+          ocrWords: item.ocrWords,
+          ocrText: item.ocrText,
+          ocrSource: item.ocrSource,
+          ocrRevision: OCR_REVISION
+        }
+      : {})
+  }
+}
+
+export function savedPdfPathOf(file: File): string | undefined {
+  const sourcePath = sourcePathOf(file)
+  return isPdf(file) && sourcePath?.toLowerCase().endsWith('.pdf') ? sourcePath : undefined
+}
+
+export async function streamPdfPages(
+  file: File,
+  onProgress: (message: string) => void,
+  onPageReady: (page: PageItem) => void,
+  signal?: AbortSignal
+): Promise<{ skippedPassword: boolean; count: number }> {
+  onProgress(`${file.name} PDF를 읽는 중`)
+  let count = 0
+  try {
+    await pdfFileToPages(
+      file,
+      (current, total) => onProgress(`${file.name} ${current}/${total} 페이지`),
+      (item) => {
+        count += 1
+        onPageReady(toPageItem(file.name, item))
+      },
+      signal
+    )
+    return { skippedPassword: false, count }
+  } catch (error) {
+    if (error instanceof PdfPasswordCancelled) return { skippedPassword: true, count }
+    throw error
+  }
+}
+
 export async function filesToPageGroups(
   files: File[],
-  onProgress?: (message: string) => void
-): Promise<{ groups: { name: string; pages: PageItem[]; savedPath?: string }[]; skippedPassword: string[] }> {
-  const groups: { name: string; pages: PageItem[]; savedPath?: string }[] = []
+  onProgress?: (message: string) => void,
+  /** Called as each PDF page is ready with the pages read so far; the final group holds the same items. */
+  onPartial?: (file: File, group: PageGroup) => void
+): Promise<{ groups: PageGroup[]; skippedPassword: string[] }> {
+  const groups: PageGroup[] = []
   const skippedPassword: string[] = []
 
   for (const file of files) {
@@ -91,20 +155,16 @@ export async function filesToPageGroups(
     if (isPdf(file)) {
       onProgress?.(`${file.name} PDF를 읽는 중`)
       try {
-        const rendered = await pdfFileToPages(file, (current, total) => {
-          onProgress?.(`${file.name} ${current}/${total} 페이지`)
-        })
-        for (const item of rendered) {
-          pages.push({
-            id: crypto.randomUUID(),
-            sourceName: file.name,
-            imageUrl: item.url,
-            width: item.width,
-            height: item.height,
-            docType: 'other',
-            overlays: []
-          })
-        }
+        await pdfFileToPages(
+          file,
+          (current, total) => {
+            onProgress?.(`${file.name} ${current}/${total} 페이지`)
+          },
+          (item) => {
+            pages.push(toPageItem(file.name, item))
+            onPartial?.(file, { name: fileLabel(file.name), pages: [...pages], file })
+          }
+        )
       } catch (error) {
         if (error instanceof PdfPasswordCancelled) {
           skippedPassword.push(error.fileName)
@@ -129,7 +189,7 @@ export async function filesToPageGroups(
     if (pages.length > 0) {
       const sourcePath = sourcePathOf(file)
       const savedPath = isPdf(file) && sourcePath?.toLowerCase().endsWith('.pdf') ? sourcePath : undefined
-      groups.push({ name: fileLabel(file.name), pages, savedPath })
+      groups.push({ name: fileLabel(file.name), pages, savedPath, file })
     }
   }
 

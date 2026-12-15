@@ -2,11 +2,15 @@ import type { OcrWord } from '../types'
 import gazetteer from './gazetteer.json' with { type: 'json' }
 
 /** Bump when place correction or the Windows OCR page reading changes so older win/tess pages are read again once. */
-export const OCR_REVISION = 6
+export const OCR_REVISION = 12
 
 const ADMIN = new Set(gazetteer.admin)
 const ROADS = new Set(gazetteer.roads)
 const KNOWN = new Set([...ADMIN, ...ROADS])
+const BY_SIDO = new Map<string, Set<string>>(
+  Object.entries(gazetteer.bySido ?? {}).map(([sido, list]) => [sido, new Set(list)])
+)
+const SIDO_SET = new Set(BY_SIDO.keys())
 
 const CONFUSION = new Map<string, Set<string>>()
 for (const group of [
@@ -132,9 +136,14 @@ function isProperSuffix(text: string, names: Set<string>): boolean {
   return false
 }
 
-function allowedCost(token: string, cost: number): boolean {
-  if (!(cost > 0) || cost > 1.45) return false
-  if (graphemes(token).length < 3 && cost > 0.75) return false
+function isSidoLike(text: string): boolean {
+  return /광역시|특별시|특별자치/.test(text) || /도$/.test(text)
+}
+
+function allowedCost(token: string, cost: number, withSido: boolean): boolean {
+  if (!(cost > 0) || cost > 0.75) return false
+  // Short admin names (e.g. 3-syllable XX구/XX시/XX군) must not be swapped for a different district on an arbitrary jamo edit.
+  if (graphemes(token).length <= 3 && !withSido && cost > 0.4) return false
   return true
 }
 
@@ -172,7 +181,7 @@ function digitHangulBoundary(slice: OcrWord[]): boolean {
   })
 }
 
-export function correctPlaceToken(text: string): string {
+export function correctPlaceToken(text: string, sido?: string): string {
   const repaired = repairUnitSyllable(text)
   if (repaired !== text) return repaired
   const compactName = text.trim()
@@ -186,8 +195,9 @@ export function correctPlaceToken(text: string): string {
   const shaped = repairMisread(token)
   if (KNOWN.has(shaped)) return shaped
   if (!looksAdmin(shaped) && !looksRoad(shaped) && !looksAdmin(token) && !looksRoad(token)) return text
+  const sidoPool = sido && !isSidoLike(shaped) ? BY_SIDO.get(sido) : undefined
   const pools: Set<string>[] = []
-  if (looksAdmin(shaped) || looksAdmin(token)) pools.push(ADMIN)
+  if (looksAdmin(shaped) || looksAdmin(token)) pools.push(sidoPool ?? ADMIN)
   if (looksRoad(shaped) || looksRoad(token)) pools.push(ROADS)
   if (pools.length === 0) return shaped === token ? text : shaped
   const probe = shaped
@@ -208,7 +218,8 @@ export function correctPlaceToken(text: string): string {
       }
     }
   }
-  if (!best || !allowedCost(probe, bestCost) || second - bestCost < 0.25) {
+  const withSido = Boolean(sidoPool && pools.includes(sidoPool))
+  if (!best || !allowedCost(probe, bestCost, withSido) || second - bestCost < 0.25) {
     return shaped === token ? text : shaped
   }
   return best
@@ -289,24 +300,38 @@ function takeUnitRun(words: OcrWord[], index: number): { word: OcrWord; taken: n
   return null
 }
 
+/** Units written right after a number: 2026년, 1일부터, 사본 1부, 101동. */
+const NUMBER_UNIT = /^(년|월|일|시|분|초|조|항|호|동|층|번|부|개|명|원|장|매|권|회|차|세|건|주|길|로|가|리|대|쪽|평|박|인|급|위|등|점|만|천|억)/
+const EDGE_PUNCT = /^[.,:;!?'"“”‘’()[\]{}<>「」『』·…~]+|[.,:;!?'"“”‘’()[\]{}<>「」『』·…~]+$/g
+
+/**
+ * Whether two neighbouring words on one line are written apart. Windows OCR starts a new word at every
+ * real space but also cuts some words in two (연|락처, 신청합니|다, 2026|년), so a boundary stays a space
+ * unless the gap is narrower than a word space. Gaps are in glyph heights; on scripts/win-ocr-test/spacing.ts
+ * spaces between Hangul words start at 0.32, and cuts next to a one-syllable piece stay under 0.39 while
+ * spaces there start at 0.43.
+ */
+export function spaceBetween(prev: OcrWord, cur: OcrWord): boolean {
+  const gap = cur.x - (prev.x + prev.width)
+  const em = Math.max(4, Math.min(prev.height, cur.height))
+  const a = prev.text.replace(EDGE_PUNCT, '')
+  const b = cur.text.replace(EDGE_PUNCT, '')
+  if (/^\d+$/.test(a) && /^[가-힣]/.test(b)) return !NUMBER_UNIT.test(b)
+  if (a === '제' && /^\d/.test(b)) return false
+  if (hangulWord(a) && /^\d+$/.test(b)) return true
+  if (hangulWord(a) && hangulWord(b)) {
+    const lone = Array.from(a).length === 1 || Array.from(b).length === 1
+    return gap > em * (lone ? 0.4 : 0.3)
+  }
+  return gap > em * 0.28
+}
+
 function markReadingSpaces(words: OcrWord[]): OcrWord[] {
   return words.map((word, index) => {
     if (index === 0) return { ...word, space: false }
     const prev = words[index - 1]
     if (!onSameLine(prev, word)) return { ...word, space: true }
-    const gap = word.x - (prev.x + prev.width)
-    const em = Math.max(4, Math.min(prev.height, word.height))
-    if (hangulWord(prev.text) && hangulWord(word.text)) {
-      const name = /^[가-힣]$/.test(prev.text) && /^[가-힣]{2,3}$/.test(word.text)
-      return { ...word, space: gap > em * (name ? 0.85 : 0.5) }
-    }
-    if (/^\d+$/.test(prev.text) && /^[동호층번가]$/.test(word.text)) {
-      return { ...word, space: gap > em * 0.55 }
-    }
-    if ((/^\d+$/.test(prev.text) && hangulWord(word.text)) || (hangulWord(prev.text) && /^\d+$/.test(word.text))) {
-      return { ...word, space: true }
-    }
-    return { ...word, space: gap > em * 0.28 }
+    return { ...word, space: spaceBetween(prev, word) }
   })
 }
 
@@ -329,8 +354,11 @@ export function correctPlaceWords(words: OcrWord[]): OcrWord[] {
     cursor += 1
   }
   const out: OcrWord[] = []
+  let lineSido: string | undefined
   let i = 0
   while (i < units.length) {
+    const prev = out[out.length - 1]
+    if (!prev || !onSameLine(prev, units[i])) lineSido = undefined
     let taken = 1
     let merged: OcrWord | null = null
     const max = Math.min(3, units.length - i)
@@ -340,7 +368,7 @@ export function correctPlaceWords(words: OcrWord[]): OcrWord[] {
       if (!adjacent || digitHangulBoundary(slice)) continue
       if (slice.some((word) => KNOWN.has(word.text))) continue
       const joined = slice.map((word) => word.text).join('')
-      const fixed = correctPlaceToken(joined)
+      const fixed = correctPlaceToken(joined, lineSido)
       if (fixed !== joined && KNOWN.has(fixed)) {
         merged = unionWord(slice, fixed)
         taken = n
@@ -354,12 +382,15 @@ export function correctPlaceWords(words: OcrWord[]): OcrWord[] {
     }
     if (merged) {
       out.push(merged)
+      if (SIDO_SET.has(merged.text)) lineSido = merged.text
       i += taken
       continue
     }
     const word = units[i]
-    const fixed = correctPlaceToken(word.text)
-    out.push(fixed === word.text ? word : withRaw(word, fixed))
+    const fixed = correctPlaceToken(word.text, lineSido)
+    const emitted = fixed === word.text ? word : withRaw(word, fixed)
+    out.push(emitted)
+    if (SIDO_SET.has(emitted.text)) lineSido = emitted.text
     i += 1
   }
   return markReadingSpaces(out).map(keepMeaningfulRaw)

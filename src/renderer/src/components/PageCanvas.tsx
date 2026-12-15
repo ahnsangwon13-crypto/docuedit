@@ -3,13 +3,16 @@ import { flushSync } from 'react-dom'
 import { clearSignatureClipboardMemory, clipboardHasImage, copyImageUrlToClipboard, copySignatureClip, imageFilesFromPaste, insertClipboardImage, insertPastedImages, pasteSignatureClip, setOcrPasteGuard } from '../lib/clipboardImage'
 import { prepareRedact, redactPlan } from '../lib/redact'
 import { loadImage } from '../lib/images'
+import { recognizeRegion } from '../lib/ocr'
+import { pdfPageSource, renderPdfPageAt } from '../lib/pdfSource'
 import { joinWords, mergeLineRects, sameLine, selectionFromDrag, sortReadingOrder, wordAtPoint, wordsForSelection } from '../lib/ocrSelect'
 import { fontStack, lastFontFamily, measureTextWidth, overlayBaseline, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from '../lib/textMetrics'
 import { matchFont } from '../lib/fontMatch'
+import { estimatedFontSize, fontForWordHeight, matchedFontSize, wordRuns } from '../lib/textMatch'
 import { useStore, type RedactToken } from '../store'
 import { OverlayTextToolbar } from './TextFormatBar'
 import type { OcrWord, Overlay, PageItem, TextOverlay, Tool } from '../types'
-import { isStampOverlay, MAX_TEXT_FONT, MIN_TEXT_FONT } from '../types'
+import { isStampOverlay } from '../types'
 
 function snapCss(px: number): number {
   const dpr = Math.max(1, window.devicePixelRatio || 1)
@@ -23,45 +26,74 @@ function snapDeviceSize(width: number, height: number): { width: number; height:
   }
 }
 
+const ZOOM_REDRAW_DELAY_MS = 150
+
 function PageBitmap({ src, width, height }: { src: string; width: number; height: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const imageRef = useRef<{ src: string; image: HTMLImageElement } | null>(null)
+  // Display-only redraw of a PDF page at the shown size; page.imageUrl, OCR and saving keep the raster.
+  const sharpRef = useRef<{ src: string; canvas: HTMLCanvasElement } | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
+    const targetCanvas = canvas
     let cancelled = false
+    let timer = 0
+    const abort = new AbortController()
     const dpr = Math.max(1, window.devicePixelRatio || 1)
     const bw = Math.max(1, Math.round(width * dpr))
     const bh = Math.max(1, Math.round(height * dpr))
-    canvas.width = bw
-    canvas.height = bh
-    canvas.style.width = `${width}px`
-    canvas.style.height = `${height}px`
+    targetCanvas.width = bw
+    targetCanvas.height = bh
+    targetCanvas.style.width = `${width}px`
+    targetCanvas.style.height = `${height}px`
+    if (sharpRef.current?.src !== src) sharpRef.current = null
 
-    function draw(image: HTMLImageElement): void {
-      if (cancelled) return
-      const ctx = canvas.getContext('2d', { alpha: false })
+    function paint(source: CanvasImageSource): void {
+      const ctx = targetCanvas.getContext('2d', { alpha: false })
       if (!ctx) return
       ctx.imageSmoothingEnabled = true
       ctx.imageSmoothingQuality = 'high'
-      ctx.drawImage(image, 0, 0, bw, bh)
+      ctx.drawImage(source, 0, 0, bw, bh)
+    }
+
+    function draw(image: HTMLImageElement): void {
+      if (cancelled) return
+      const pdf = pdfPageSource(src)
+      // Vector pages are drawn again at exactly the shown size, like a PDF viewer; scans only above the raster.
+      const exact = Boolean(pdf && !pdf.scan)
+      if (!exact && bw <= image.naturalWidth * 1.05) {
+        sharpRef.current = null
+        paint(image)
+        return
+      }
+      const sharp = sharpRef.current
+      const sharpFits = Boolean(sharp && Math.abs(sharp.canvas.width - bw) <= 2)
+      paint(sharp && (sharpFits || sharp.canvas.width > image.naturalWidth) ? sharp.canvas : image)
+      if (!pdf || sharpFits || (!exact && sharp && bw <= sharp.canvas.width * 1.05)) return
+      timer = window.setTimeout(() => {
+        void renderPdfPageAt(pdf, bw, abort.signal).then((next) => {
+          if (!next || cancelled) return
+          sharpRef.current = { src, canvas: next }
+          paint(next)
+        })
+      }, ZOOM_REDRAW_DELAY_MS)
     }
 
     const cached = imageRef.current
     if (cached && cached.src === src && cached.image.complete) {
       draw(cached.image)
-      return () => {
-        cancelled = true
-      }
+    } else {
+      void loadImage(src).then((image) => {
+        imageRef.current = { src, image }
+        draw(image)
+      })
     }
-
-    void loadImage(src).then((image) => {
-      imageRef.current = { src, image }
-      draw(image)
-    })
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
+      abort.abort()
     }
   }, [src, width, height])
 
@@ -246,19 +278,11 @@ function textOverlayStyle(overlay: TextOverlay, scale: number) {
     color: overlay.color,
     fontFamily: fontStack(overlay.fontFamily),
     fontWeight: overlay.bold ? 700 : 400,
+    textAlign: overlay.align ?? ('left' as const),
     whiteSpace: overlay.fitWidth ? ('nowrap' as const) : undefined,
     padding: `${TEXT_PAD_Y * scale}px ${TEXT_PAD_X * scale}px`,
     lineHeight: TEXT_LINE_HEIGHT
   }
-}
-
-function medianHeight(list: OcrWord[]): number {
-  const heights = list.map((word) => word.height).sort((a, b) => a - b)
-  return heights[Math.floor(heights.length / 2)] || 16
-}
-
-function fontForWordHeight(height: number): number {
-  return Math.max(MIN_TEXT_FONT, Math.min(MAX_TEXT_FONT, Math.round(height * 0.86)))
 }
 
 function sameWordBox(a: OcrWord, b: OcrWord): boolean {
@@ -278,7 +302,8 @@ function OverlayTextEditor({
   style,
   onChange,
   onKeyDown,
-  onFocus
+  onFocus,
+  onEdgePointerDown
 }: {
   overlay: TextOverlay
   editing: boolean
@@ -286,7 +311,16 @@ function OverlayTextEditor({
   onChange: (text: string) => void
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
   onFocus?: () => void
+  onEdgePointerDown?: (event: React.PointerEvent<HTMLTextAreaElement>) => void
 }) {
+  const EDGE_GRAB = 6
+  const onEdge = (event: React.PointerEvent<HTMLTextAreaElement>): boolean => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (rect.width < EDGE_GRAB * 3 || rect.height < EDGE_GRAB * 3) return false
+    const lx = event.clientX - rect.left
+    const ly = event.clientY - rect.top
+    return lx <= EDGE_GRAB || lx >= rect.width - EDGE_GRAB || ly <= EDGE_GRAB || ly >= rect.height - EDGE_GRAB
+  }
   return (
     <textarea
       data-overlay-id={overlay.id}
@@ -294,13 +328,23 @@ function OverlayTextEditor({
       value={overlay.text}
       readOnly={!editing}
       spellCheck={false}
-      placeholder="텍스트 입력"
       style={style}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
+      onPointerMove={(event) => {
+        event.currentTarget.style.cursor = editing && onEdge(event) ? 'move' : ''
+      }}
+      onPointerLeave={(event) => {
+        event.currentTarget.style.cursor = ''
+      }}
       onPointerDown={(event) => {
-        if (editing) event.stopPropagation()
+        if (!editing) return
+        if (onEdge(event) && onEdgePointerDown) {
+          onEdgePointerDown(event)
+          return
+        }
+        event.stopPropagation()
       }}
     />
   )
@@ -309,12 +353,20 @@ function OverlayTextEditor({
 const MODE_PILL: Partial<Record<Tool, { label: string; desc: string }>> = {
   text: { label: '텍스트', desc: '드래그해서 글상자 만들기' },
   sign: { label: '서명', desc: '클릭해서 붙이기' },
-  redact: { label: '수정하기', desc: '글자를 클릭하거나 드래그 · 다 지우면 삭제 · Esc 취소' }
+  redact: { label: '수정하기', desc: '글자를 클릭하거나 드래그 · 다 지우면 삭제 · Esc 취소' },
+  mask: { label: '가리기', desc: '드래그로 가리기' },
+  crop: { label: '자르기', desc: '남길 영역을 드래그한 뒤 적용(Enter)을 누르세요' },
+  regionOcr: { label: '영역 인식', desc: '읽을 영역을 드래그하면 다시 읽어 복사하거나 바로 수정할 수 있습니다' }
+}
+
+function isBoxDrawTool(tool: Tool): boolean {
+  return tool === 'text' || tool === 'mask' || tool === 'crop' || tool === 'regionOcr'
 }
 
 /** One 수정하기 edit: the boxes being typed in and the undo point that reverts all of it. */
 interface RedactSession {
   pageId: string
+  tool: Tool
   ids: string[]
   /** Text each box had when the edit opened; an edit that changes nothing leaves the page untouched. */
   before: Record<string, string>
@@ -322,18 +374,49 @@ interface RedactSession {
   token: RedactToken | null
 }
 
-/** Splits selected words into runs that sit together on one line, so text stays in its own table cell. */
-function wordRuns(list: OcrWord[]): OcrWord[][] {
-  const runs: OcrWord[][] = []
-  for (const word of list) {
-    const run = runs[runs.length - 1]
-    const last = run?.[run.length - 1]
-    const gapLimit = last ? Math.max(4, Math.min(last.height, word.height) * 0.55) : 0
-    const right = run ? Math.max(...run.map((item) => item.x + item.width)) : 0
-    if (last && sameLine(last, word) && word.x <= right + gapLimit) run.push(word)
-    else runs.push([word])
-  }
-  return runs
+interface RegionOcrResult {
+  pageId: string
+  box: { x: number; y: number; width: number; height: number }
+  text: string
+}
+
+function wordsInBox(list: OcrWord[], box: { x: number; y: number; width: number; height: number }): OcrWord[] {
+  const bx1 = box.x + box.width
+  const by1 = box.y + box.height
+  return list.filter((word) => {
+    const ix = Math.max(0, Math.min(bx1, word.x + word.width) - Math.max(box.x, word.x))
+    const iy = Math.max(0, Math.min(by1, word.y + word.height) - Math.max(box.y, word.y))
+    const area = Math.max(1, word.width * word.height)
+    return (ix * iy) / area >= 0.45
+  })
+}
+
+interface TextOverlayClip {
+  text: string
+  fontFamily: string
+  fontSize: number
+  bold: boolean
+  color: string
+  fillBg: boolean
+  align?: 'left' | 'center' | 'right'
+  fitWidth?: boolean
+  x: number
+  y: number
+  width: number
+  height: number
+  clipboardText: string
+  pasteCount: number
+}
+
+let textOverlayClip: TextOverlayClip | null = null
+let textOverlayPasteUntil = 0
+
+function clearTextOverlayClip(): void {
+  textOverlayClip = null
+}
+
+function normalizeClipText(text: string): string {
+  return text.replace(/\r\n/g, '\n')
 }
 
 function pageToLocal(page: PageItem, displayWidth: number, clientX: number, clientY: number, el: DOMRect) {
@@ -348,12 +431,15 @@ function pageToLocal(page: PageItem, displayWidth: number, clientX: number, clie
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName
+  // A text box that is only selected (not being edited) keeps focus read-only; Delete removes the box.
+  if (target instanceof HTMLTextAreaElement && target.readOnly) return false
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
 }
 
-function writeClipboard(text: string): boolean {
+function writeClipboard(text: string, keepTextClip = false): boolean {
   if (!text) return false
   clearSignatureClipboardMemory()
+  if (!keepTextClip) clearTextOverlayClip()
   let ok = false
   try {
     if (window.api?.writeClipboard?.(text)) ok = true
@@ -377,6 +463,12 @@ function writeClipboard(text: string): boolean {
   }
   void navigator.clipboard?.writeText(text)
   return ok
+}
+
+function copyPickedText(text: string): void {
+  if (!text || !writeClipboard(text)) return
+  const flat = text.replace(/\s+/g, ' ').trim()
+  useStore.getState().setToast(`'${flat.length > 24 ? `${flat.slice(0, 24)}…` : flat}' 복사했습니다.`)
 }
 
 function readClipboard(event?: ClipboardEvent): string {
@@ -420,6 +512,7 @@ export function PageCanvas() {
     return pages.find((item) => item.id === s.selectedId) ?? pages[0]
   })
   const tool = useStore((s) => s.tool)
+  const maskColor = useStore((s) => s.maskColor)
   const selectedOverlayId = useStore((s) => s.selectedOverlayId)
   const pendingSignature = useStore((s) => s.pendingSignature)
   const status = useStore((s) => s.status)
@@ -458,11 +551,19 @@ export function PageCanvas() {
   const scrollFreeze = useRef({ left: 0, top: 0 })
   const lastPagePt = useRef({ x: 40, y: 40 })
   const selectDrag = useRef<{ startIndex: number; originX: number; originY: number; moved: boolean } | null>(null)
+  const clickRun = useRef({ time: 0, x: 0, y: 0, count: 0 })
   const selTextRef = useRef('')
   const pageRef = useRef(page)
   const toolRef = useRef(tool)
   const [sel, setSel] = useState<{ from: number; to: number; x0?: number; y0?: number; x1?: number; y1?: number } | null>(null)
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
+  const [cropBox, setCropBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
+  const cropBoxRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
+  cropBoxRef.current = cropBox
+  const [regionResult, setRegionResult] = useState<RegionOcrResult | null>(null)
+  const regionResultRef = useRef<RegionOcrResult | null>(null)
+  regionResultRef.current = regionResult
+  const regionOcrNonce = useRef(0)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const menuOpenRef = useRef(false)
   menuOpenRef.current = menu !== null
@@ -605,11 +706,16 @@ export function PageCanvas() {
   }, [page?.id, page?.width, page?.height])
 
   useEffect(() => {
-    if (sessionRef.current && (tool !== 'redact' || sessionRef.current.pageId !== page?.id)) {
+    if (sessionRef.current && (sessionRef.current.tool !== tool || sessionRef.current.pageId !== page?.id)) {
       redactOps.current.finish('commit')
     }
     if (tool !== 'redact') setHoverIdx(-1)
-    else if (page) prepareRedact(page)
+    if ((tool === 'redact' || tool === 'regionOcr') && page) prepareRedact(page)
+  }, [tool, page?.id])
+
+  useEffect(() => {
+    regionOcrNonce.current += 1
+    setRegionResult(null)
   }, [tool, page?.id])
 
   useEffect(() => {
@@ -717,14 +823,90 @@ export function PageCanvas() {
         stamp: overlay.type === 'image' ? 'image' : 'signature'
       })
       if (!copied) return false
+      clearTextOverlayClip()
       event.preventDefault()
       event.stopPropagation()
+      return true
+    }
+
+    function copySelectedTextOverlay(event: ClipboardEvent | KeyboardEvent): boolean {
+      if (selTextRef.current || editingIdRef.current || sessionRef.current) return false
+      const current = pageRef.current
+      if (!current) return false
+      const overlay = current.overlays.find((item) => item.id === useStore.getState().selectedOverlayId)
+      if (!overlay || overlay.type !== 'text') return false
+      clearSignatureClipboardMemory()
+      if (overlay.text) {
+        if (event && 'clipboardData' in event) {
+          event.clipboardData?.setData('text/plain', overlay.text)
+        }
+        writeClipboard(overlay.text, true)
+      }
+      textOverlayClip = {
+        text: overlay.text,
+        fontFamily: overlay.fontFamily,
+        fontSize: overlay.fontSize,
+        bold: overlay.bold,
+        color: overlay.color,
+        fillBg: overlay.fillBg,
+        align: overlay.align,
+        fitWidth: overlay.fitWidth,
+        x: overlay.x,
+        y: overlay.y,
+        width: overlay.width,
+        height: overlay.height,
+        clipboardText: overlay.text ? overlay.text : readClipboard(),
+        pasteCount: 0
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      useStore.getState().setToast('글상자를 복사했습니다.')
+      return true
+    }
+
+    function pasteTextOverlayClip(current: PageItem | undefined, event?: ClipboardEvent): boolean {
+      if (!textOverlayClip || !current) return false
+      if (clipboardHasImage()) {
+        clearTextOverlayClip()
+        return false
+      }
+      const currentClipText = readClipboard(event)
+      if (normalizeClipText(currentClipText) !== normalizeClipText(textOverlayClip.clipboardText)) {
+        clearTextOverlayClip()
+        return false
+      }
+      if (Date.now() < textOverlayPasteUntil) return true
+      textOverlayPasteUntil = Date.now() + 280
+      textOverlayClip.pasteCount += 1
+      const width = Math.max(8, Math.min(textOverlayClip.width, current.width))
+      const height = Math.max(8, Math.min(textOverlayClip.height, current.height))
+      const shift = 16 * textOverlayClip.pasteCount
+      const x = Math.max(0, Math.min(textOverlayClip.x + shift, Math.max(0, current.width - width)))
+      const y = Math.max(0, Math.min(textOverlayClip.y + shift, Math.max(0, current.height - height)))
+      const overlay: TextOverlay = {
+        id: crypto.randomUUID(),
+        type: 'text',
+        x,
+        y,
+        width,
+        height,
+        text: textOverlayClip.text,
+        fontSize: textOverlayClip.fontSize,
+        fontFamily: textOverlayClip.fontFamily,
+        bold: textOverlayClip.bold,
+        color: textOverlayClip.color,
+        fillBg: textOverlayClip.fillBg,
+        align: textOverlayClip.align,
+        fitWidth: textOverlayClip.fitWidth
+      }
+      useStore.getState().addOverlay(current.id, overlay)
       return true
     }
 
     function copySelectedImage(event: ClipboardEvent | KeyboardEvent): boolean {
       const url = imageCopyUrl()
       if (!url) return false
+      clearTextOverlayClip()
       event.preventDefault()
       event.stopPropagation()
       void copyImageUrlToClipboard(url)
@@ -735,6 +917,7 @@ export function PageCanvas() {
       if (isTypingTarget(event.target)) return
       if (copySelection(event)) return
       if (copySelectedSignature(event)) return
+      if (copySelectedTextOverlay(event)) return
       copySelectedImage(event)
     }
 
@@ -757,6 +940,11 @@ export function PageCanvas() {
         return
       }
       if (pasteSignatureClip()) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      if (toolRef.current !== 'sign' && pasteTextOverlayClip(pageRef.current, event)) {
         event.preventDefault()
         event.stopPropagation()
         return
@@ -796,6 +984,10 @@ export function PageCanvas() {
           event.stopImmediatePropagation()
           return
         }
+        if (copySelectedTextOverlay(event)) {
+          event.stopImmediatePropagation()
+          return
+        }
         if (copySelectedImage(event)) event.stopImmediatePropagation()
         return
       }
@@ -820,6 +1012,11 @@ export function PageCanvas() {
           event.stopImmediatePropagation()
           return
         }
+        if (toolRef.current !== 'sign' && pasteTextOverlayClip(pageRef.current)) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          return
+        }
         if (clipboardHasImage()) {
           event.preventDefault()
           event.stopImmediatePropagation()
@@ -835,6 +1032,35 @@ export function PageCanvas() {
         pasteAsOverlay(current, text, lastPagePt.current)
         setSel(null)
         return
+      }
+      if (
+        (event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight') &&
+        !withCmd &&
+        !event.altKey &&
+        !editingIdRef.current &&
+        !sessionRef.current &&
+        !selTextRef.current &&
+        !selRef.current &&
+        !document.querySelector('.modal-backdrop, .pop-menu')
+      ) {
+        const current = pageRef.current
+        const overlayId = useStore.getState().selectedOverlayId
+        const overlay = current && overlayId ? current.overlays.find((item) => item.id === overlayId) : undefined
+        if (current && overlay) {
+          event.preventDefault()
+          event.stopPropagation()
+          const step = event.shiftKey ? 10 : 1
+          const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0
+          const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0
+          const next = clampOverlayPos(overlay, overlay.x + dx, overlay.y + dy, current.width, current.height)
+          if (next.x !== overlay.x || next.y !== overlay.y) {
+            useStore.getState().updateOverlay(current.id, { ...overlay, x: next.x, y: next.y }, `nudge:${overlay.id}`)
+          }
+          return
+        }
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selTextRef.current) {
         event.preventDefault()
@@ -854,6 +1080,20 @@ export function PageCanvas() {
         }
       }
       if (event.key === 'Escape') {
+        if (event.isComposing || event.keyCode === 229) return
+        if (editingIdRef.current) {
+          event.preventDefault()
+          const active = document.activeElement
+          if (active instanceof HTMLElement && active.classList.contains('overlay-text')) active.blur()
+          setEditingId(null)
+          return
+        }
+        if (regionResultRef.current) {
+          event.preventDefault()
+          regionOcrNonce.current += 1
+          setRegionResult(null)
+          return
+        }
         // Lets App skip the 선택-mode reset: this Esc only dismisses the selection or menu.
         if (selTextRef.current || menuOpenRef.current) event.preventDefault()
         setSel(null)
@@ -943,9 +1183,56 @@ export function PageCanvas() {
       if (!current) return
       const width = Math.abs(draw.x - draw.originX)
       const height = Math.abs(draw.y - draw.originY)
-      if (width < 16 && height < 16) return
+      if (width < 8 && height < 8) return
       const x = Math.max(0, Math.min(draw.originX, draw.x))
       const y = Math.max(0, Math.min(draw.originY, draw.y))
+      const clampedW = Math.max(8, Math.min(width, current.width - x))
+      const clampedH = Math.max(8, Math.min(height, current.height - y))
+      const activeTool = toolRef.current
+
+      if (activeTool === 'mask') {
+        useStore.getState().addOverlay(current.id, {
+          id: crypto.randomUUID(),
+          type: 'erase',
+          x,
+          y,
+          width: clampedW,
+          height: clampedH,
+          color: useStore.getState().maskColor,
+          mask: true
+        })
+        skipStageClick.current = true
+        return
+      }
+      if (activeTool === 'crop') {
+        if (clampedW >= 24 && clampedH >= 24) {
+          setCropBox({ x, y, width: clampedW, height: clampedH })
+        }
+        skipStageClick.current = true
+        return
+      }
+      if (activeTool === 'regionOcr') {
+        skipStageClick.current = true
+        const req = ++regionOcrNonce.current
+        const box = { x, y, width: clampedW, height: clampedH }
+        const targetPageId = current.id
+        setRegionResult(null)
+        useStore.getState().setToast('선택 영역을 다시 읽는 중…')
+        void recognizeRegion(current.imageUrl, { width: current.width, height: current.height }, box).then((text) => {
+          if (regionOcrNonce.current !== req || pageRef.current?.id !== targetPageId || toolRef.current !== 'regionOcr') {
+            return
+          }
+          const clean = text.trim()
+          if (clean) {
+            copyPickedText(clean)
+            setRegionResult({ pageId: targetPageId, box, text: clean })
+          } else {
+            useStore.getState().setToast('선택 영역에서 글자를 찾지 못했습니다.')
+          }
+        })
+        return
+      }
+      if (width < 16 && height < 16) return
       const overlay = makeTextOverlay({
         x,
         y,
@@ -954,8 +1241,12 @@ export function PageCanvas() {
         text: '',
         fontSize: 22
       })
-      useStore.getState().addOverlay(current.id, overlay)
-      setEditingId(null)
+      // A new box is typed into right away; no placeholder and no extra double-click.
+      flushSync(() => {
+        useStore.getState().addOverlay(current.id, overlay)
+        setEditingId(overlay.id)
+      })
+      if (!focusTextNow(overlay.id, 'end')) focusTextField(overlay.id, 'end')
       skipStageClick.current = true
     }
 
@@ -972,6 +1263,9 @@ export function PageCanvas() {
         skipStageClick.current = true
         redactOps.current.open(wordsForSelection(wordsRef.current, selRef.current))
         return
+      }
+      if (toolRef.current === 'select' && selRef.current) {
+        copyPickedText(joinWords(wordsForSelection(wordsRef.current, selRef.current)))
       }
       if (gesture.moved || gesture.startIndex >= 0) skipStageClick.current = true
       else if (toolRef.current !== 'text') {
@@ -1145,7 +1439,12 @@ export function PageCanvas() {
 
   function onSelectPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
     if (!page) return
-    if (editingId) setEditingId(null)
+    if (editingId) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.classList.contains('overlay-text')) active.blur()
+      setEditingId(null)
+      useStore.getState().selectOverlay(null)
+    }
     if (spaceHeld.current || hand || tool === 'sign' || event.button !== 0) return
     const el = innerRef.current
     if (!el) return
@@ -1154,12 +1453,22 @@ export function PageCanvas() {
     const { x, y } = pageToLocal(page, displayWidth, event.clientX, event.clientY, el.getBoundingClientRect())
     lastPagePt.current = { x, y }
     setMarquee(null)
-    if (tool === 'text') {
+    if (regionResultRef.current) {
+      regionOcrNonce.current += 1
+      setRegionResult(null)
+    }
+    if (isBoxDrawTool(tool)) {
+      useStore.getState().selectOverlay(null)
       selectDrag.current = null
       textDraw.current = { originX: x, originY: y, x, y, moved: false }
       event.currentTarget.setPointerCapture(event.pointerId)
       return
     }
+    // pointerdown always reports detail 0, so clicks in a row are counted here.
+    const last = clickRun.current
+    const again = event.timeStamp - last.time < 500 && Math.hypot(event.clientX - last.x, event.clientY - last.y) < 5
+    const clicks = again ? last.count + 1 : 1
+    clickRun.current = { time: event.timeStamp, x: event.clientX, y: event.clientY, count: clicks }
     const idx = wordAtPoint(words, x, y)
     if (idx < 0) {
       selectDrag.current = null
@@ -1168,7 +1477,7 @@ export function PageCanvas() {
       useStore.getState().selectOverlay(null)
       return
     }
-    if (event.detail >= 3 && tool !== 'redact') {
+    if (clicks >= 3 && tool !== 'redact') {
       let from = idx
       let to = idx
       while (from > 0 && sameLine(words[from - 1], words[from])) from -= 1
@@ -1177,6 +1486,7 @@ export function PageCanvas() {
       setSel({ from, to })
       useStore.getState().selectOverlay(null)
       skipStageClick.current = true
+      if (tool === 'select') copyPickedText(joinWords(words.slice(from, to + 1)))
       return
     }
     selectDrag.current = { startIndex: idx, originX: x, originY: y, moved: false }
@@ -1199,7 +1509,7 @@ export function PageCanvas() {
   }
 
   function onOcrPointerMove(event: React.PointerEvent<HTMLDivElement>): void {
-    if (tool === 'text' || hand || spaceHeld.current) return
+    if (isBoxDrawTool(tool) || hand || spaceHeld.current) return
     const el = innerRef.current
     if (!page || !el) return
     const { x, y } = pageToLocal(page, displayWidth, event.clientX, event.clientY, el.getBoundingClientRect())
@@ -1316,8 +1626,7 @@ export function PageCanvas() {
   }
 
   function runOverlay(run: OcrWord[], target: PageItem, color: string | null): TextOverlay {
-    const line = (target.ocrWords ?? []).filter((word) => run.some((item) => sameLine(item, word)))
-    const fontSize = fontForWordHeight(medianHeight(line.length >= run.length ? line : run))
+    const fontSize = estimatedFontSize(run, target)
     const fontFamily = lastFontFamily()
     const baselineY = Math.max(...run.map((word) => word.y + word.height))
     const glyphLeft = Math.min(...run.map((word) => word.x))
@@ -1360,6 +1669,7 @@ export function PageCanvas() {
       const last = boxes[boxes.length - 1]
       const next: RedactSession = {
         pageId: source.id,
+        tool: 'redact',
         ids: boxes.map((box) => box.id),
         before: Object.fromEntries(boxes.map((box) => [box.id, box.text])),
         token: null
@@ -1370,6 +1680,128 @@ export function PageCanvas() {
       })
       focusSession(last.id)
       matchSessionFont(source, runs, next, last.fontFamily)
+    } finally {
+      opening.current = false
+    }
+  }
+
+  /** Erases a regionOcr rect and enters a normal 수정하기 edit session prefilled with the recognized text. */
+  async function editRegionOcr(result: RegionOcrResult): Promise<void> {
+    if (!page || page.id !== result.pageId || opening.current) return
+    if (sessionRef.current) finishRedact('commit')
+    opening.current = true
+    regionOcrNonce.current += 1
+    setRegionResult(null)
+    setSel(null)
+    setMenu(null)
+    try {
+      const source = page
+      const cleanText = result.text.replace(/\r\n/g, '\n').trim()
+      if (!cleanText) return
+      const syntheticWord: OcrWord = {
+        text: cleanText,
+        x: result.box.x,
+        y: result.box.y,
+        width: result.box.width,
+        height: result.box.height
+      }
+      const coveredWords = wordsInBox(source.ocrWords ?? [], result.box)
+      const { erases, inkColor } = await redactPlan(source, [syntheticWord])
+      const latest = useStore.getState().pages.find((item) => item.id === source.id)
+      if (!latest || toolRef.current !== 'regionOcr') return
+      const effectiveErases: Overlay[] =
+        erases.length > 0
+          ? erases
+          : [
+              {
+                id: crypto.randomUUID(),
+                type: 'erase',
+                x: result.box.x,
+                y: result.box.y,
+                width: result.box.width,
+                height: result.box.height,
+                color: '#ffffff'
+              }
+            ]
+      const inkRect = erases[0] ?? result.box
+      const lines = cleanText.split('\n')
+      const lineCount = Math.max(1, lines.length)
+      const fontFamily = lastFontFamily()
+      const fontSize =
+        coveredWords.length > 0
+          ? estimatedFontSize(coveredWords, source)
+          : fontForWordHeight(inkRect.height / lineCount, 'win')
+      let box: TextOverlay
+      if (lineCount === 1) {
+        const baselineY =
+          coveredWords.length > 0
+            ? Math.max(...coveredWords.map((word) => word.y + word.height))
+            : inkRect.y + inkRect.height
+        const glyphLeft =
+          coveredWords.length > 0 ? Math.min(...coveredWords.map((word) => word.x)) : inkRect.x
+        const glyphRight =
+          coveredWords.length > 0
+            ? Math.max(...coveredWords.map((word) => word.x + word.width))
+            : inkRect.x + inkRect.width
+        const y = Math.max(0, baselineY - overlayBaseline({ fontSize, fontFamily, bold: false }))
+        const x = Math.max(0, Math.min(glyphLeft - TEXT_PAD_X, latest.width - 8))
+        box = makeTextOverlay({
+          x,
+          y,
+          width: hugWidth(cleanText, { fontSize, fontFamily, bold: false }, x, glyphRight, latest.width),
+          height: Math.max(baselineY - y + fontSize * 0.3, fontSize * TEXT_LINE_HEIGHT + TEXT_PAD_Y * 2 + 2),
+          text: cleanText,
+          fontSize,
+          fontFamily,
+          fitWidth: true
+        })
+      } else {
+        const x = Math.max(0, Math.min(inkRect.x - TEXT_PAD_X, latest.width - 8))
+        const y = Math.max(0, inkRect.y - TEXT_PAD_Y)
+        const maxLineW = Math.max(...lines.map((line) => fittedTextWidth(line, { fontSize, fontFamily, bold: false })))
+        box = makeTextOverlay({
+          x,
+          y,
+          width: Math.max(32, Math.min(latest.width - x, Math.max(inkRect.width + TEXT_PAD_X * 2, maxLineW))),
+          height: Math.max(
+            inkRect.height + TEXT_PAD_Y * 2,
+            lineCount * fontSize * TEXT_LINE_HEIGHT + TEXT_PAD_Y * 2 + 2
+          ),
+          text: cleanText,
+          fontSize,
+          fontFamily,
+          fitWidth: false
+        })
+      }
+      if (inkColor) box = { ...box, color: inkColor }
+      const next: RedactSession = {
+        pageId: source.id,
+        tool: 'regionOcr',
+        ids: [box.id],
+        before: { [box.id]: box.text },
+        token: null
+      }
+      flushSync(() => {
+        next.token = useStore
+          .getState()
+          .beginRedactEdit(source.id, [...effectiveErases, box], coveredWords, box.id)
+        setSession(next)
+      })
+      focusSession(box.id)
+      const matchRuns: OcrWord[][] = [
+        coveredWords.length > 0
+          ? coveredWords
+          : [
+              {
+                text: lines[0] || cleanText,
+                x: inkRect.x,
+                y: inkRect.y,
+                width: inkRect.width,
+                height: inkRect.height / lineCount
+              }
+            ]
+      ]
+      matchSessionFont(source, matchRuns, next, box.fontFamily)
     } finally {
       opening.current = false
     }
@@ -1389,17 +1821,20 @@ export function PageCanvas() {
           const box = owner?.overlays.find((item) => item.id === id)
           const run = runs[index]
           if (!owner || !run || !box || box.type !== 'text' || box.fontFamily !== opened || box.bold) return
-          const measured = match.sizes[index]
-          const fontSize = measured
-            ? Math.max(MIN_TEXT_FONT, Math.min(MAX_TEXT_FONT, Math.round(measured)))
-            : box.fontSize
+          const fontSize = matchedFontSize(source, run, match.sizes[index])
+          console.debug('[fontMatch:size]', JSON.stringify({ source: source.ocrSource, opened: box.fontSize, measured: match.sizes[index], fontSize }))
           if (box.fontFamily === match.family && box.bold === match.bold && fontSize === box.fontSize) return
           const baselineY = box.y + overlayBaseline(box)
           const glyphRight = Math.max(...run.map((word) => word.x + word.width))
           const next: TextOverlay = { ...box, fontFamily: match.family, bold: match.bold, fontSize }
-          next.y = Math.max(0, baselineY - overlayBaseline(next))
-          next.height = Math.max(baselineY - next.y + next.fontSize * 0.3, next.fontSize * TEXT_LINE_HEIGHT + TEXT_PAD_Y * 2 + 2)
-          if (next.fitWidth) next.width = hugWidth(next.text, next, next.x, glyphRight, owner.width)
+          const lineCount = Math.max(1, next.text.split('\n').length)
+          if (lineCount === 1) {
+            next.y = Math.max(0, baselineY - overlayBaseline(next))
+            next.height = Math.max(baselineY - next.y + next.fontSize * 0.3, next.fontSize * TEXT_LINE_HEIGHT + TEXT_PAD_Y * 2 + 2)
+            if (next.fitWidth) next.width = hugWidth(next.text, next, next.x, glyphRight, owner.width)
+          } else {
+            next.height = Math.max(next.height, lineCount * next.fontSize * TEXT_LINE_HEIGHT + TEXT_PAD_Y * 2 + 2)
+          }
           store.updateOverlayQuiet(current.pageId, next)
         })
       })
@@ -1409,7 +1844,13 @@ export function PageCanvas() {
   function reopenText(overlay: TextOverlay): void {
     if (!page) return
     if (sessionRef.current) finishRedact('commit')
-    const next: RedactSession = { pageId: page.id, ids: [overlay.id], before: { [overlay.id]: overlay.text }, token: null }
+    const next: RedactSession = {
+      pageId: page.id,
+      tool,
+      ids: [overlay.id],
+      before: { [overlay.id]: overlay.text },
+      token: null
+    }
     flushSync(() => {
       useStore.getState().selectOverlay(overlay.id)
       setSession(next)
@@ -1450,6 +1891,17 @@ export function PageCanvas() {
     finish: finishRedact
   }
 
+  function onTextEditKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {
+    const native = event.nativeEvent
+    if (native.isComposing || native.keyCode === 229) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      event.currentTarget.blur()
+      setEditingId(null)
+    }
+  }
+
   function onSessionKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {
     const native = event.nativeEvent
     if (native.isComposing || native.keyCode === 229) return
@@ -1484,6 +1936,25 @@ export function PageCanvas() {
     useStore.getState().updateOverlay(page.id, next)
   }
 
+  useEffect(() => {
+    if (tool !== 'crop') setCropBox(null)
+  }, [tool, page?.id])
+
+  useEffect(() => {
+    if (tool !== 'crop') return
+    function onCropKey(event: KeyboardEvent): void {
+      if (event.key === 'Enter' && cropBoxRef.current && pageRef.current) {
+        event.preventDefault()
+        const box = cropBoxRef.current
+        const current = pageRef.current
+        setCropBox(null)
+        void useStore.getState().cropPage(current.id, box)
+      }
+    }
+    window.addEventListener('keydown', onCropKey)
+    return () => window.removeEventListener('keydown', onCropKey)
+  }, [tool])
+
   const modePill = MODE_PILL[tool]
   const ocrStatus = status.startsWith('글자 인식') ? status : '글자 인식 중'
 
@@ -1499,7 +1970,7 @@ export function PageCanvas() {
     >
       <div className="stage-sizer">
       <div
-        className={`stage-inner${tool !== 'sign' && !hand ? ' can-select-text' : ''}${tool === 'text' && !hand ? ' draw-text' : ''}${tool === 'sign' && pendingSignature && !hand ? ' place-sign' : ''}`}
+        className={`stage-inner${tool !== 'sign' && !hand ? ' can-select-text' : ''}${isBoxDrawTool(tool) && !hand ? ' draw-text' : ''}${tool === 'sign' && pendingSignature && !hand ? ' place-sign' : ''}`}
         ref={innerRef}
         style={{
           width: displayWidth,
@@ -1550,12 +2021,34 @@ export function PageCanvas() {
         ) : null}
         {marquee && marquee.width + marquee.height > 0 ? (
           <div
-            className="ocr-marquee"
+            className={`ocr-marquee${tool === 'mask' ? ' mask-preview' : ''}${tool === 'crop' ? ' crop-preview' : ''}`}
             style={{
               left: marquee.x * scale,
               top: marquee.y * scale,
               width: marquee.width * scale,
               height: marquee.height * scale
+            }}
+          />
+        ) : null}
+        {tool === 'crop' && cropBox ? (
+          <div
+            className="crop-frame"
+            style={{
+              left: cropBox.x * scale,
+              top: cropBox.y * scale,
+              width: cropBox.width * scale,
+              height: cropBox.height * scale
+            }}
+          />
+        ) : null}
+        {tool === 'regionOcr' && regionResult && regionResult.pageId === page.id ? (
+          <div
+            className="region-ocr-box"
+            style={{
+              left: regionResult.box.x * scale,
+              top: regionResult.box.y * scale,
+              width: regionResult.box.width * scale,
+              height: regionResult.box.height * scale
             }}
           />
         ) : null}
@@ -1602,8 +2095,9 @@ export function PageCanvas() {
                   editing={editing}
                   style={typeStyle}
                   onChange={(text) => onTextChange(overlay, text)}
-                  onKeyDown={inSession ? onSessionKeyDown : undefined}
+                  onKeyDown={inSession ? onSessionKeyDown : onTextEditKeyDown}
                   onFocus={inSession ? () => useStore.getState().selectOverlay(overlay.id) : undefined}
+                  onEdgePointerDown={(event) => onOverlayPointerDown(event, overlay, true)}
                 />
                 {selected
                   ? RESIZE_HANDLES.map((handle) => (
@@ -1621,6 +2115,7 @@ export function PageCanvas() {
             return (
               <div
                 key={overlay.id}
+                data-overlay-id={overlay.id}
                 className={`overlay erase ${selected ? 'selected' : ''}`}
                 style={{
                   left: overlay.x * scale,
@@ -1705,7 +2200,7 @@ export function PageCanvas() {
         {page.overlays.map((overlay) => {
           if (overlay.type !== 'text' || overlay.id !== selectedOverlayId) return null
           const boxTop = overlay.y * scale
-          const boxLeft = overlay.x * scale
+          const boxLeft = Math.max(0, Math.min(overlay.x * scale, Math.max(0, displayWidth - 460)))
           const boxHeight = overlay.height * scale
           const below = boxTop < 40
           return (
@@ -1720,6 +2215,58 @@ export function PageCanvas() {
             />
           )
         })}
+        {tool === 'regionOcr' && regionResult && regionResult.pageId === page.id
+          ? (() => {
+              const boxTop = regionResult.box.y * scale
+              const boxBottom = (regionResult.box.y + regionResult.box.height) * scale
+              const barH = 38
+              const flipAbove = boxBottom + 8 + barH > displayHeight && boxTop > barH + 8
+              const barLeft = Math.max(0, Math.min(regionResult.box.x * scale, Math.max(0, displayWidth - 360)))
+              const flat = regionResult.text.replace(/\s+/g, ' ').trim()
+              return (
+                <div
+                  className={`region-ocr-bar${flipAbove ? ' above' : ''}`}
+                  style={{
+                    left: barLeft,
+                    top: flipAbove ? boxTop - 6 : boxBottom + 6
+                  }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <span className="region-ocr-text" title={regionResult.text}>
+                    {flat}
+                  </span>
+                  <button
+                    type="button"
+                    className="region-ocr-edit"
+                    title="이 영역의 글자를 지우고 바로 수정합니다"
+                    onClick={() => void editRegionOcr(regionResult)}
+                  >
+                    바로 수정
+                  </button>
+                  <button
+                    type="button"
+                    title="인식된 글자 다시 복사"
+                    onClick={() => copyPickedText(regionResult.text)}
+                  >
+                    복사
+                  </button>
+                  <button
+                    type="button"
+                    className="region-ocr-close"
+                    title="닫기 (Esc)"
+                    aria-label="닫기"
+                    onClick={() => {
+                      regionOcrNonce.current += 1
+                      setRegionResult(null)
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              )
+            })()
+          : null}
       </div>
       </div>
       {menu ? (
@@ -1741,6 +2288,56 @@ export function PageCanvas() {
         <div className="mode-bar" role="status">
           <strong>{modePill.label}</strong>
           <span className="mode-bar-desc">{tool === 'redact' && page.ocrWords === undefined ? ocrStatus : modePill.desc}</span>
+          {tool === 'mask' ? (
+            <>
+              <button
+                type="button"
+                className={maskColor === '#111111' ? 'active' : ''}
+                onClick={() => useStore.getState().setMaskColor('#111111')}
+              >
+                검정
+              </button>
+              <button
+                type="button"
+                className={maskColor === '#ffffff' ? 'active' : ''}
+                onClick={() => useStore.getState().setMaskColor('#ffffff')}
+              >
+                흰색
+              </button>
+              <button
+                type="button"
+                className="mode-bar-accent"
+                title="현재 페이지의 주민등록번호 뒷자리 7자리를 자동으로 가립니다"
+                onClick={() => void useStore.getState().maskRrnNumbers({ allPages: false })}
+              >
+                주민번호 (이 쪽)
+              </button>
+              {useStore.getState().pages.length > 1 ? (
+                <button
+                  type="button"
+                  title="문서 전체 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
+                  onClick={() => void useStore.getState().maskRrnNumbers({ allPages: true })}
+                >
+                  전체 쪽
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {tool === 'crop' ? (
+            <button
+              type="button"
+              className="mode-bar-accent"
+              disabled={!cropBox}
+              onClick={() => {
+                if (!cropBox) return
+                const box = cropBox
+                setCropBox(null)
+                void useStore.getState().cropPage(page.id, box)
+              }}
+            >
+              자르기 적용 <kbd>Enter</kbd>
+            </button>
+          ) : null}
           <button type="button" title="선택으로 돌아가기 (Esc)" onClick={() => useStore.getState().setTool('select')}>
             나가기 <kbd>Esc</kbd>
           </button>

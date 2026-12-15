@@ -2,7 +2,12 @@ node_modules
 out
 dist
 release
+release-*
 *.log
+*.tsbuildinfo
+electron.vite.config.js
+electron.vite.config.d.ts
+.cursor
 .DS_Store
 Thumbs.db
 src/renderer/public/tesseract

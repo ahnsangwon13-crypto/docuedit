@@ -7,13 +7,16 @@ import { PageList } from './components/PageList'
 import { PageOverview } from './components/PageOverview'
 import { SearchBar } from './components/SearchBar'
 import { PasswordModal } from './components/PasswordModal'
+import { RecoveryDialog, type RecoveryOffer } from './components/RecoveryDialog'
+import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { SignatureModal } from './components/SignatureModal'
 import { Toolbar } from './components/Toolbar'
 import { UpdateDialog } from './components/UpdateDialog'
 import { UnsavedDialog } from './components/UnsavedDialog'
 import { clipboardHasImage, dropImagesOnPage, imageFilesFromPaste, insertClipboardImage, insertPastedImages, isRasterImage, isTypingTarget, ocrPasteBlocked, pasteSignatureClip } from './lib/clipboardImage'
+import { restoreRecoveryDocuments } from './lib/recovery'
 import { settleDirtyDocuments, unsavedPromptOpen } from './lib/unsaved'
-import { enterRedact, enterSelect, enterText, idleShortcut, openDocuments, pickAndInsertImages } from './lib/tools'
+import { enterCrop, enterMask, enterRedact, enterSelect, enterText, idleShortcut, openDocuments, pickAndInsertImages } from './lib/tools'
 import { openedToFiles, tagSourcePath } from './lib/files'
 import { koreanFonts } from './lib/fonts'
 import { useStore } from './store'
@@ -25,25 +28,35 @@ export default function App() {
   const toast = useStore((s) => s.toast)
   const [signOpen, setSignOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [recoveryOffer, setRecoveryOffer] = useState<RecoveryOffer | null>(null)
+  const [restoring, setRestoring] = useState(false)
   const [updateOffer, setUpdateOffer] = useState<{
     version: string
     notes: string[]
     history: { version: string; date: string; notes: string[] }[]
+    fast?: boolean
   } | null>(null)
   const [overview, setOverview] = useState(false)
   const overviewRef = useRef(overview)
   overviewRef.current = overview
 
   useEffect(() => {
+    if (busy) return
     const timer = window.setTimeout(() => void koreanFonts(), 1200)
     return () => window.clearTimeout(timer)
-  }, [])
+  }, [busy])
 
   useEffect(() => {
     let alive = true
     void window.api?.checkForUpdates?.()
       .then((offer) => {
         if (alive && offer) setUpdateOffer(offer)
+      })
+      .catch(() => undefined)
+    void window.api?.checkRecovery?.()
+      .then((found) => {
+        if (alive && found) setRecoveryOffer(found)
       })
       .catch(() => undefined)
     return () => {
@@ -131,6 +144,14 @@ export default function App() {
           void insertClipboardImage()
         }
       }
+      if (withCmd && event.code === 'KeyP' && !event.shiftKey) {
+        event.preventDefault()
+        if (event.repeat || document.querySelector('.modal-backdrop')) return
+        const state = useStore.getState()
+        if (state.busy || state.pages.length === 0) return
+        void state.printDocument()
+        return
+      }
       if (withCmd && event.code === 'KeyS') {
         event.preventDefault()
         if (event.repeat) return
@@ -140,11 +161,35 @@ export default function App() {
         else void state.saveDocument()
         return
       }
+      if (withCmd && ((event.code === 'KeyZ' && event.shiftKey) || (event.code === 'KeyY' && !event.shiftKey))) {
+        if (target?.closest('.search-bar') || isTypingTarget(target)) return
+        event.preventDefault()
+        const state = useStore.getState()
+        if (!state.busy && state.canRedo) state.redo()
+        return
+      }
       if (withCmd && event.code === 'KeyZ' && !event.shiftKey) {
         if (target?.closest('.search-bar')) return
         event.preventDefault()
         const state = useStore.getState()
         if (!state.busy) state.undo()
+        return
+      }
+      if (withCmd && event.shiftKey && event.code === 'KeyC') {
+        if (isTypingTarget(target)) return
+        event.preventDefault()
+        const state = useStore.getState()
+        if (!state.busy && state.pages.length > 0) void state.copyPageText()
+        return
+      }
+      if (event.key === 'F1') {
+        event.preventDefault()
+        setShortcutsOpen((open) => !open)
+        return
+      }
+      if (event.key === '?' && !isTypingTarget(target) && !document.querySelector('.modal-backdrop')) {
+        event.preventDefault()
+        setShortcutsOpen(true)
         return
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
@@ -207,6 +252,16 @@ export default function App() {
         if (code === 'KeyE') {
           event.preventDefault()
           enterRedact()
+          return
+        }
+        if (code === 'KeyM') {
+          event.preventDefault()
+          enterMask()
+          return
+        }
+        if (code === 'KeyC') {
+          event.preventDefault()
+          enterCrop()
           return
         }
         if (code === 'KeyI') {
@@ -279,6 +334,7 @@ export default function App() {
       <Toolbar
         onSign={() => setSignOpen(true)}
         onAbout={() => setAboutOpen(true)}
+        onShortcuts={() => setShortcutsOpen(true)}
         overview={overview}
         onToggleOverview={() => setOverview((open) => !open)}
       />
@@ -313,6 +369,26 @@ export default function App() {
       {busy ? <div className="busy-mask">{status || '처리 중'}</div> : null}
       {signOpen ? <SignatureModal onClose={() => setSignOpen(false)} /> : null}
       {aboutOpen ? <AboutDialog onClose={() => setAboutOpen(false)} /> : null}
+      {shortcutsOpen ? <ShortcutsDialog onClose={() => setShortcutsOpen(false)} /> : null}
+      {recoveryOffer ? (
+        <RecoveryDialog
+          offer={recoveryOffer}
+          busy={restoring}
+          onRestore={() => {
+            setRestoring(true)
+            void restoreRecoveryDocuments()
+              .then((loaded) => {
+                if (loaded) useStore.getState().restoreDocuments(loaded.documents, loaded.activeDocId)
+                setRecoveryOffer(null)
+              })
+              .finally(() => setRestoring(false))
+          }}
+          onDiscard={() => {
+            void window.api?.clearRecovery?.()
+            setRecoveryOffer(null)
+          }}
+        />
+      ) : null}
       {updateOffer ? <UpdateDialog offer={updateOffer} onLater={() => setUpdateOffer(null)} /> : null}
       <PasswordModal />
       <UnsavedDialog />

@@ -14,10 +14,12 @@ const layout = JSON.parse(readFileSync(join(dir, 'layout.json'), 'utf8').replace
 const only = process.argv[2]
 const c = await connect()
 const logs = []
+const sizeLogs = []
 c.on((msg) => {
   if (msg.method !== 'Runtime.consoleAPICalled') return
   const text = msg.params.args.map((arg) => arg.value ?? '').join(' ')
   if (text.startsWith('[fontMatch]')) logs.push(JSON.parse(text.slice('[fontMatch]'.length)))
+  if (text.startsWith('[fontMatch:size]')) sizeLogs.push(JSON.parse(text.slice('[fontMatch:size]'.length)))
 })
 await c.send('Runtime.enable')
 // Otherwise a press-and-move over selected text starts a native drag that blocks further input.
@@ -97,6 +99,47 @@ async function cancel() {
   await sleep(250)
 }
 
+/** The shown page item (page coordinates, OCR words), read from PageCanvas's React hooks. */
+async function currentPage() {
+  return js(() => {
+    const el = document.querySelector('.stage-inner')
+    const key = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$'))
+    for (let fiber = key ? el[key] : null; fiber; fiber = fiber.return) {
+      if (typeof fiber.type !== 'function') continue
+      for (let hook = fiber.memoizedState; hook; hook = hook.next) {
+        const value = hook.memoizedState
+        if (value && typeof value === 'object' && 'imageUrl' in value && 'overlays' in value) {
+          return { id: value.id, width: value.width, height: value.height, ocrSource: value.ocrSource, ocrWords: value.ocrWords ?? null }
+        }
+      }
+    }
+    return null
+  })
+}
+
+/** PDF samples: word boxes come from the app (text layer or OCR), matched to the known line texts. */
+async function pdfLines(sample) {
+  let page = null
+  for (let i = 0; i < 120; i += 1) {
+    page = await currentPage()
+    if (page?.ocrWords?.length) break
+    await sleep(500)
+  }
+  if (!page?.ocrWords?.length) throw new Error(`${sample.name}: no words`)
+  sample.pageWidth = page.width
+  sample.ocrSource = page.ocrSource
+  const words = page.ocrWords
+  return sample.lines
+    .map((line) => {
+      const first = line.text.split(' ')[0]
+      const start = words.findIndex((word) => word.text === first)
+      if (start < 0) return null
+      const row = words.filter((word) => Math.abs(word.y + word.height / 2 - (words[start].y + words[start].height / 2)) < words[start].height * 0.5)
+      return { ...line, words: row.map((word) => ({ text: word.text, x: word.x, y: word.y, width: word.width, height: word.height })) }
+    })
+    .filter(Boolean)
+}
+
 const PAGE_WIDTH = 1000
 // The image from the bug report (Malgun Gothic 28pt = 37.3px, drawn by GDI+ at 60,60), if present.
 const reportImage = join(process.env.TEMP ?? '.', 'docuedit-sample.png')
@@ -123,12 +166,19 @@ const rows = []
 for (const sample of samples) {
   if (only && sample.name !== only) continue
   try {
-    await selectTab(`${sample.name}.png`)
+    await selectTab(`${sample.name}.${sample.ext ?? 'png'}`)
   } catch (error) {
-    if (sample.optional) continue
+    if (sample.optional || only === undefined) {
+      console.error(`.. skip ${sample.name}: ${error.message}`)
+      continue
+    }
     throw error
   }
+  // A box left open by an earlier run puts its format bar over the first line.
+  await cancel()
   await redactTool()
+  if (sample.ext === 'pdf' || sample.fromStore) sample.lines = await pdfLines(sample)
+  const PAGE_WIDTH = sample.pageWidth ?? 1000
   await waitOcr(sample.lines[0].words[0], PAGE_WIDTH)
   for (const line of sample.lines) {
     const cases = line.words.map((word) => ({ label: word.text, words: [word], whole: word }))
@@ -142,6 +192,7 @@ for (const sample of samples) {
     cases.push({ label: line.words.map((word) => word.text).join(' '), words: line.words, drag: true })
     for (const item of cases) {
       await redactTool()
+      sizeLogs.length = 0
       const first = item.words[0]
       const last = item.words[item.words.length - 1]
       const cy = first.y + first.height * 0.55
@@ -165,6 +216,7 @@ for (const sample of samples) {
       const eraseRight = Math.max(...box.erase.map((rect) => rect.x + rect.width), 0)
       rows.push({
         sample: sample.name,
+        source: sample.ocrSource,
         expectFamily: line.family ?? sample.family,
         expectBold: line.bold ?? sample.bold,
         expectPx: line.px,
@@ -175,6 +227,7 @@ for (const sample of samples) {
         size: Math.round(box.size * 10) / 10,
         boxOver: Math.round(box.box.x + box.box.width - glyphRight),
         eraseOver: Math.round(eraseRight - glyphRight),
+        sizing: sizeLogs.length ? sizeLogs[sizeLogs.length - 1] : null,
         log: log && { best: log.best, confident: log.confident, ink: log.inkRatio, top: log.top?.slice(0, 3), words: log.words, perSize: log.perSize, mode: log.lineMode, ms: log.ms }
       })
       const row = rows[rows.length - 1]

@@ -22,6 +22,14 @@ export async function openDocuments(): Promise<void> {
   await useStore.getState().addFiles(files)
 }
 
+export async function appendDocuments(): Promise<void> {
+  const state = useStore.getState()
+  if (state.busy) return
+  const files = openedToFiles(await window.api.openFiles())
+  if (files.length === 0) return
+  await useStore.getState().addFiles(files, state.activeDocId ? { targetDocId: state.activeDocId } : undefined)
+}
+
 export async function pickAndInsertImages(): Promise<void> {
   const state = useStore.getState()
   if (state.busy) return
@@ -62,4 +70,22 @@ export function enterRedact(): void {
     return
   }
   state.setTool('redact')
+}
+
+export function enterMask(): void {
+  const state = useStore.getState()
+  if (state.busy || !hasPage()) return
+  state.setTool(state.tool === 'mask' ? 'select' : 'mask')
+}
+
+export function enterCrop(): void {
+  const state = useStore.getState()
+  if (state.busy || !hasPage()) return
+  state.setTool(state.tool === 'crop' ? 'select' : 'crop')
+}
+
+export function enterRegionOcr(): void {
+  const state = useStore.getState()
+  if (state.busy || !hasPage()) return
+  state.setTool(state.tool === 'regionOcr' ? 'select' : 'regionOcr')
 }

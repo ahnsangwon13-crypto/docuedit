@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useStore } from '../store'
 import { quoteFamily } from './textMetrics'
 
 export interface FontChoice {
@@ -167,15 +168,17 @@ export function koreanFonts(): Promise<KoreanFonts> {
 
 export function useKoreanFonts(): FontChoice[] {
   const [fonts, setFonts] = useState<FontChoice[]>(() => loaded?.all ?? BUILTIN)
+  // Probing every installed font takes seconds of main-thread time; a PDF still opening comes first.
+  const busy = useStore((s) => s.busy)
   useEffect(() => {
     const listener = (next: KoreanFonts): void => setFonts(next.all)
     listeners.add(listener)
     if (loaded) setFonts(loaded.all)
-    else void koreanFonts()
+    else if (!busy) void koreanFonts()
     return () => {
       listeners.delete(listener)
     }
-  }, [])
+  }, [busy])
   return fonts
 }
 

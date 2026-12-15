@@ -11,10 +11,13 @@ import { CSS } from '@dnd-kit/utilities'
 import { useEffect } from 'react'
 import type { PageItem } from '../types'
 import { useStore } from '../store'
+import { appendDocuments } from '../lib/tools'
+import { BLANK_IMAGE, useThumbnail } from '../lib/thumbs'
 
 function SortablePage({ page, selected }: { page: PageItem; selected: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: page.id })
   const index = useStore((s) => s.pages.findIndex((item) => item.id === page.id))
+  const thumb = useThumbnail(page.imageUrl)
 
   return (
     <button
@@ -26,7 +29,7 @@ function SortablePage({ page, selected }: { page: PageItem; selected: boolean })
       {...attributes}
       {...listeners}
     >
-      <img src={page.imageUrl} alt={`${index + 1}페이지`} />
+      <img src={thumb ?? BLANK_IMAGE} alt={`${index + 1}페이지`} style={{ aspectRatio: `${page.width} / ${page.height}` }} />
       <div className="page-meta">
         <span>{index + 1}</span>
       </div>
@@ -61,6 +64,14 @@ export function PageList() {
           ))}
         </SortableContext>
       </DndContext>
+      <button
+        type="button"
+        className="sidebar-add-btn"
+        title="현재 문서 뒤에 PDF나 이미지 페이지 추가"
+        onClick={() => void appendDocuments()}
+      >
+        + 페이지 추가
+      </button>
     </aside>
   )
 }

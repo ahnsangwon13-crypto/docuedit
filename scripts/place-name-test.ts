@@ -32,7 +32,18 @@ const cases: Array<[string, string]> = [
   ['4이동', '401동'],
   ['12이호', '1201호'],
   ['401동', '401동'],
-  ['김 소희', '김소희']
+  ['김 소희', '김소희'],
+  ['서해구', '서해구'],
+  ['검단구', '검단구'],
+  ['제물포구', '제물포구'],
+  ['영종구', '영종구'],
+  ['만세구', '만세구'],
+  ['효행구', '효행구'],
+  ['병점구', '병점구'],
+  ['동탄구', '동탄구'],
+  ['인천황역시', '인천광역시'],
+  ['청라구', '청라구'],
+  ['서하구', '서하구']
 ]
 
 function word(text: string, x: number, width = 40): OcrWord {
@@ -63,6 +74,34 @@ if (untouched.some((item) => item.raw !== undefined) || untouched.map((item) => 
   console.log('FAIL unchanged words must not carry raw text')
 } else {
   console.log('ok unchanged words carry no raw text')
+}
+const incheonSeohae = joinWords(correctPlaceWords([word('인천광역시', 0, 90), word('서해구', 100, 60)]))
+if (incheonSeohae !== '인천광역시 서해구') {
+  failed += 1
+  console.log(`FAIL incheon 서해구 -> ${incheonSeohae} (expected 인천광역시 서해구)`)
+} else {
+  console.log('ok incheon 서해구 -> 인천광역시 서해구')
+}
+const incheonSameCity = joinWords(correctPlaceWords([word('인천광역시', 0, 90), word('서하구', 100, 60)]))
+if (incheonSameCity !== '인천광역시 서해구') {
+  failed += 1
+  console.log(`FAIL incheon same-city fix -> ${incheonSameCity} (expected 인천광역시 서해구)`)
+} else {
+  console.log('ok incheon same-city fix -> 인천광역시 서해구')
+}
+const incheonNoBusan = joinWords(correctPlaceWords([word('인천광역시', 0, 90), word('금청구', 100, 60)]))
+if (incheonNoBusan !== '인천광역시 금청구') {
+  failed += 1
+  console.log(`FAIL cross-city guard -> ${incheonNoBusan} (expected 인천광역시 금청구)`)
+} else {
+  console.log('ok cross-city guard -> 인천광역시 금청구')
+}
+const busanSaha = joinWords(correctPlaceWords([word('부산광역시', 0, 90), word('서하구', 100, 60)]))
+if (busanSaha !== '부산광역시 사하구') {
+  failed += 1
+  console.log(`FAIL same-city fix -> ${busanSaha} (expected 부산광역시 사하구)`)
+} else {
+  console.log('ok same-city fix -> 부산광역시 사하구')
 }
 for (const [input, expected] of cases) {
   const actual = correctPlaceToken(input)

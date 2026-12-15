@@ -90,25 +90,35 @@ function fit(ctx: CanvasRenderingContext2D, width: number, height: number): void
   if (ctx.canvas.height < height) ctx.canvas.height = height
 }
 
+/** A row or column of ink holds at least one pixel this dark; anti-aliased glyph edges reach it. */
+const INKED_PEAK = 0.15
+
 /** Bounding box of rows/columns holding at least ~half a pixel of ink. */
 function inkBox(density: Float32Array, width: number, height: number): Box | null {
   const rows = new Float32Array(height)
   const cols = new Float32Array(width)
+  const rowPeak = new Float32Array(height)
+  const colPeak = new Float32Array(width)
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       const d = density[y * width + x]
       rows[y] += d
       cols[x] += d
+      if (d > rowPeak[y]) rowPeak[y] = d
+      if (d > colPeak[x]) colPeak[x] = d
     }
   }
+  // A faint wash (watermark, tint) adds up over a long row without ever being stroke-dark.
+  const rowInked = (y: number): boolean => rows[y] >= 0.6 && rowPeak[y] >= INKED_PEAK
+  const colInked = (x: number): boolean => cols[x] >= 0.6 && colPeak[x] >= INKED_PEAK
   let top = 0
-  while (top < height && rows[top] < 0.6) top += 1
+  while (top < height && !rowInked(top)) top += 1
   let bottom = height - 1
-  while (bottom > top && rows[bottom] < 0.6) bottom -= 1
+  while (bottom > top && !rowInked(bottom)) bottom -= 1
   let left = 0
-  while (left < width && cols[left] < 0.6) left += 1
+  while (left < width && !colInked(left)) left += 1
   let right = width - 1
-  while (right > left && cols[right] < 0.6) right -= 1
+  while (right > left && !colInked(right)) right -= 1
   if (top >= height || left >= width) return null
   return { left, top, width: right - left + 1, height: bottom - top + 1 }
 }
@@ -189,8 +199,105 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
 }
 
+/** Pixels at least this dark (0 paper .. 1 ink) are certainly glyph strokes, rules or other print. */
+const STRONG_INK = 0.5
+/** Background level (pale tint, cell shading, watermark) above which the crop's paper is not clean. */
+const TINTED_PAPER = 0.08
 /**
- * The original word as a normalized ink image, with table rules removed. OCR word boxes can be shorter
+ * Cell shading, watermarks and security patterns (the emblem behind a 등본's text) are pale but cover
+ * whole rows, so they read as ink and stretch the glyph box to the crop's height. The local paper level
+ * is the lightest value around each pixel over a window wider than a stroke: strokes vanish from it while
+ * broad shading stays, and it is taken out. Where the paper is tinted, pale print away from every stroke is
+ * dropped too (anti-aliasing sits right beside strokes). A clean crop is left exactly as it was.
+ */
+function dropBackground(density: Float32Array, width: number, height: number, radius: number): void {
+  const r = Math.max(2, Math.round(radius))
+  const rowMin = new Float32Array(density.length)
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width
+    for (let x = 0; x < width; x += 1) {
+      let low = 1
+      for (let k = Math.max(0, x - r); k <= Math.min(width - 1, x + r); k += 1) low = Math.min(low, density[row + k])
+      rowMin[row + x] = low
+    }
+  }
+  // Capped below ink, so a pixel inside a heavy stroke cluster keeps full ink.
+  const level = new Float32Array(density.length)
+  let tinted = 0
+  for (let x = 0; x < width; x += 1) {
+    for (let y = 0; y < height; y += 1) {
+      let low = 1
+      for (let k = Math.max(0, y - r); k <= Math.min(height - 1, y + r); k += 1) low = Math.min(low, rowMin[k * width + x])
+      const value = Math.min(0.45, low)
+      level[y * width + x] = value
+      if (value > TINTED_PAPER) tinted += 1
+    }
+  }
+  if (tinted < density.length * 0.02) return
+  const near = new Uint8Array(density.length)
+  const n = 2
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (density[y * width + x] <= STRONG_INK) continue
+      for (let yy = Math.max(0, y - n); yy <= Math.min(height - 1, y + n); yy += 1) {
+        near.fill(1, yy * width + Math.max(0, x - n), yy * width + Math.min(width - 1, x + n) + 1)
+      }
+    }
+  }
+  for (let i = 0; i < density.length; i += 1) {
+    if (!near[i]) {
+      density[i] = 0
+      continue
+    }
+    const bg = level[i]
+    if (bg <= TINTED_PAPER) continue
+    const floor = Math.min(0.5, bg + 0.05)
+    density[i] = Math.max(0, (density[i] - floor) / (1 - floor))
+  }
+}
+
+/**
+ * Table rules crossing the crop: rows (columns) printed across nearly all of it, and the anti-aliased
+ * half-rows beside them, which otherwise join the glyph band and inflate the measured size.
+ */
+function dropRules(density: Float32Array, width: number, height: number): void {
+  const across = (length: number, at: (k: number) => number, threshold: number): number => {
+    let hit = 0
+    for (let k = 0; k < length; k += 1) if (at(k) > threshold) hit += 1
+    return hit / Math.max(1, length)
+  }
+  const sweep = (count: number, length: number, at: (line: number, k: number) => number, clear: (line: number) => void): void => {
+    const rule = new Uint8Array(count)
+    for (let line = 0; line < count; line += 1) {
+      if (across(length, (k) => at(line, k), 0.25) >= 0.9) rule[line] = 1
+    }
+    for (let line = 0; line < count; line += 1) {
+      if (rule[line]) {
+        clear(line)
+        continue
+      }
+      const besideRule = (line > 0 && rule[line - 1]) || (line < count - 1 && rule[line + 1]) || (line > 1 && rule[line - 2]) || (line < count - 2 && rule[line + 2])
+      if (besideRule && across(length, (k) => at(line, k), 0.1) >= 0.6) clear(line)
+    }
+  }
+  sweep(
+    height,
+    width,
+    (y, x) => density[y * width + x],
+    (y) => density.fill(0, y * width, (y + 1) * width)
+  )
+  sweep(
+    width,
+    height,
+    (x, y) => density[y * width + x],
+    (x) => {
+      for (let y = 0; y < height; y += 1) density[y * width + x] = 0
+    }
+  )
+}
+
+/**
+ * The original word as a normalized ink image, with table rules and pale background removed. OCR word boxes can be shorter
  * than the glyphs, so the crop reaches up to `lineHeight` above and below the box and is then cut at the
  * first clear gap of empty rows on each side.
  */
@@ -216,21 +323,19 @@ function targetGlyphs(raster: Raster, page: PageItem, word: OcrWord, lineHeight:
   if (paper - ink < 50) return null
   const density = new Float32Array(lum.length)
   for (let i = 0; i < lum.length; i += 1) density[i] = Math.max(0, Math.min(1, (paper - lum[i]) / (paper - ink)))
-
-  for (let y = 0; y < h; y += 1) {
-    let dark = 0
-    for (let x = 0; x < w; x += 1) if (density[y * w + x] > 0.5) dark += 1
-    if (dark >= w * 0.9) density.fill(0, y * w, (y + 1) * w)
-  }
-  for (let x = 0; x < w; x += 1) {
-    let dark = 0
-    for (let y = 0; y < h; y += 1) if (density[y * w + x] > 0.5) dark += 1
-    if (dark >= h * 0.9) for (let y = 0; y < h; y += 1) density[y * w + x] = 0
-  }
+  dropBackground(density, w, h, lineHeight * sy * 0.14)
+  dropRules(density, w, h)
 
   const rows = new Float32Array(h)
-  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) rows[y] += density[y * w + x]
-  const inked = (y: number): boolean => rows[y] >= 0.6
+  const peaks = new Float32Array(h)
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const d = density[y * w + x]
+      rows[y] += d
+      if (d > peaks[y]) peaks[y] = d
+    }
+  }
+  const inked = (y: number): boolean => rows[y] >= 0.6 && peaks[y] >= INKED_PEAK
   const boxTop = Math.max(0, Math.floor(word.y * sy) - y0)
   const boxBottom = Math.min(h - 1, Math.ceil((word.y + word.height) * sy) - y0 - 1)
   let first = -1
@@ -443,6 +548,16 @@ function remember(key: string, runs: OcrWord[][], family: string, bold: boolean)
   settled.set(key, list.slice(-40))
 }
 
+const WEIGHT_SUFFIX =
+  /\s+(?:thin|extralight|ultralight|light|semilight|demilight|regular|normal|medium|semibold|demibold|bold|extrabold|ultrabold|black|heavy|otf|ttf)$/i
+
+/** Strips weight/format suffixes so sibling weights (e.g. NanumBarunGothicOTF Light) don't count as a rival family. */
+function baseFamily(name: string): string {
+  let out = name.trim()
+  while (WEIGHT_SUFFIX.test(out)) out = out.replace(WEIGHT_SUFFIX, '')
+  return out.replace(/(?:otf|ttf)$/i, '').trim().toLowerCase()
+}
+
 /**
  * Compares the selected words and their neighbours on the same line with the same text drawn in each
  * installed Korean font, and returns the closest family, the weight, and a font size per run.
@@ -490,7 +605,8 @@ export async function matchFont(page: PageItem, runs: OcrWord[][], lastFamily: s
     .map((family) => ({ family, score: familyScore(family) }))
     .sort((a, b) => b.score - a.score)
   const best = ranked[0]
-  const runnerUp = ranked[1]?.score ?? -1
+  const bestBase = baseFamily(best.family)
+  const runnerUp = ranked.find((item) => baseFamily(item.family) !== bestBase)?.score ?? -1
   const hangul = targets.reduce((total, target, i) => total + (use[i] ? hangulCount(target.text) : 0), 0)
   const short = hangul < SHORT_HANGUL
   const switchMargin = short ? SWITCH_MARGIN * 2 : SWITCH_MARGIN
@@ -550,10 +666,13 @@ export async function matchFont(page: PageItem, runs: OcrWord[][], lastFamily: s
       lineMode.push('text')
       return median(fromText)
     }
-    const top = Math.min(...list.map(({ target }) => target.glyphs.inkTop))
-    const bottom = Math.max(...list.map(({ target }) => target.glyphs.inkBottom))
+    // Words that matched no font were probably cut wrong; their boxes would stretch the line.
+    const sure = list.filter(({ i }) => use[i])
+    const span = sure.length > 0 ? sure : list
+    const top = Math.min(...span.map(({ target }) => target.glyphs.inkTop))
+    const bottom = Math.max(...span.map(({ target }) => target.glyphs.inkBottom))
     lineMode.push('line')
-    const share = inkShare(face.family, face.bold, typicalLine(list.map(({ target }) => target.text).join(' ')))
+    const share = inkShare(face.family, face.bold, typicalLine(span.map(({ target }) => target.text).join(' ')))
     return share ? (bottom - top) / share : null
   })
   const sizes = measured.map((size, run) => {
