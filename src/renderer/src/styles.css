@@ -1889,6 +1889,22 @@ input:focus-visible,
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
 }
 
+.mode-bar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.mode-bar-label {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .mode-bar button {
   white-space: nowrap;
   flex-shrink: 0;
@@ -1903,6 +1919,10 @@ input:focus-visible,
   background: var(--accent);
   color: #fff;
   font-weight: 600;
+}
+
+.mode-bar button.mode-bar-accent:hover:not(:disabled) {
+  background: var(--accent-hover);
 }
 
 .mode-bar button.mode-bar-accent:disabled {

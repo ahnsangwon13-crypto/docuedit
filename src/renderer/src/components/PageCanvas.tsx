@@ -2304,23 +2304,26 @@ export function PageCanvas() {
               >
                 흰색
               </button>
-              <button
-                type="button"
-                className="mode-bar-accent"
-                title="현재 페이지의 주민등록번호 뒷자리 7자리를 자동으로 가립니다"
-                onClick={() => void useStore.getState().maskRrnNumbers({ allPages: false })}
-              >
-                주민번호 (이 쪽)
-              </button>
-              {useStore.getState().pages.length > 1 ? (
+              <span className="mode-bar-group" role="group" aria-label="주민번호 자동 가리기">
+                <span className="mode-bar-label">주민번호</span>
                 <button
                   type="button"
-                  title="문서 전체 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
+                  className="mode-bar-accent"
+                  title="현재 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
+                  aria-label="현재 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
+                  onClick={() => void useStore.getState().maskRrnNumbers({ allPages: false })}
+                >
+                  현재페이지
+                </button>
+                <button
+                  type="button"
+                  title="전체 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
+                  aria-label="전체 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
                   onClick={() => void useStore.getState().maskRrnNumbers({ allPages: true })}
                 >
-                  전체 쪽
+                  전체페이지
                 </button>
-              ) : null}
+              </span>
             </>
           ) : null}
           {tool === 'crop' ? (
