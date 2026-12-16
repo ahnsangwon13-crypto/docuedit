@@ -622,14 +622,29 @@ export async function pagesToImages(
 const PRINT_MAX_EDGE = 3600
 const PRINT_JPEG_QUALITY = 0.94
 
+export type PrintOrientation = 'auto' | 'portrait' | 'landscape'
+
+export async function renderPrintPreviewUrl(page: PageItem, maxEdge = 1100): Promise<string> {
+  const canvas = await renderPageCanvas(page, maxEdge)
+  try {
+    const blob = await canvasToBlob(canvas, 'image/jpeg', 0.88)
+    return URL.createObjectURL(blob)
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+  }
+}
+
 export async function pagesToPrintPages(
   pages: PageItem[],
-  onProgress?: (message: string) => void
+  onProgress?: (message: string) => void,
+  orientation: PrintOrientation = 'auto'
 ): Promise<{ data: ArrayBuffer; landscape: boolean }[]> {
   const out: { data: ArrayBuffer; landscape: boolean }[] = []
   for (const [index, page] of pages.entries()) {
     onProgress?.(pages.length > 1 ? `인쇄 준비 중 (${index + 1}/${pages.length})` : '인쇄 준비 중')
-    const landscape = page.width > page.height
+    const landscape =
+      orientation === 'landscape' ? true : orientation === 'portrait' ? false : page.width > page.height
     if (page.overlays.length === 0) {
       try {
         const blob = await (await fetch(page.imageUrl)).blob()

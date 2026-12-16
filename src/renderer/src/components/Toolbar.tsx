@@ -45,6 +45,7 @@ interface ToolbarProps {
   onSign: () => void
   onAbout: () => void
   onShortcuts: () => void
+  onPrint: (selectedOnly?: boolean) => void
   overview: boolean
   onToggleOverview: () => void
 }
@@ -89,7 +90,7 @@ function TbButton({ icon, label, title, onClick, disabled, active, danger, class
   )
 }
 
-export function Toolbar({ onSign, onAbout, onShortcuts, overview, onToggleOverview }: ToolbarProps) {
+export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onToggleOverview }: ToolbarProps) {
   const pages = useStore((s) => s.pages)
   const documents = useStore((s) => s.documents)
   const selectedId = useStore((s) => s.selectedId)
@@ -308,7 +309,7 @@ export function Toolbar({ onSign, onAbout, onShortcuts, overview, onToggleOvervi
           type="button"
           className="tb-btn with-label"
           title="인쇄 (Ctrl+P)"
-          onClick={() => void useStore.getState().printDocument()}
+          onClick={() => onPrint(false)}
           disabled={noPages}
           tabIndex={measure ? -1 : undefined}
         >
@@ -351,14 +352,14 @@ export function Toolbar({ onSign, onAbout, onShortcuts, overview, onToggleOvervi
       label: '인쇄',
       icon: <IconPrint />,
       shortcut: 'Ctrl+P',
-      onSelect: () => void useStore.getState().printDocument()
+      onSelect: () => onPrint(false)
     },
     ...(pages.length > 1
       ? [
           {
             key: 'print-page',
             label: '현재 페이지만 인쇄',
-            onSelect: () => void useStore.getState().printDocument({ selectedOnly: true })
+            onSelect: () => onPrint(true)
           }
         ]
       : []),

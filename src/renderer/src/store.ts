@@ -14,7 +14,8 @@ import {
   pagesToPdf,
   pagesToPrintPages,
   type ImageSaveFormat,
-  type PdfExportResult
+  type PdfExportResult,
+  type PrintOrientation
 } from './lib/export'
 import { joinWords, sortReadingOrder } from './lib/ocrSelect'
 import { redactPlan } from './lib/redact'
@@ -90,7 +91,11 @@ interface AppState {
   saveDocumentAs: () => Promise<boolean>
   exportPdfAll: () => Promise<void>
   exportImages: (opts?: { selectedOnly?: boolean; format?: ImageSaveFormat }) => Promise<void>
-  printDocument: (opts?: { selectedOnly?: boolean }) => Promise<void>
+  printDocument: (opts?: {
+    pageIndices?: number[]
+    selectedOnly?: boolean
+    options?: PrintOptions & { orientation?: PrintOrientation }
+  }) => Promise<boolean>
   setToast: (message: string | null) => void
   searchOpen: boolean
   searchQuery: string
@@ -1269,24 +1274,33 @@ export const useStore = create<AppState>((set, get) => {
 
     printDocument: async (opts) => {
       const { pages, selectedId, documents, activeDocId, busy } = get()
-      if (busy || pages.length === 0) return
-      const target = opts?.selectedOnly ? pages.filter((page) => page.id === selectedId) : pages
-      if (target.length === 0) return
+      if (busy || pages.length === 0) return false
+      const target = opts?.pageIndices
+        ? opts.pageIndices.map((index) => pages[index]).filter((page): page is PageItem => Boolean(page))
+        : opts?.selectedOnly
+          ? pages.filter((page) => page.id === selectedId)
+          : pages
+      if (target.length === 0) return false
       const doc = documents.find((item) => item.id === activeDocId)
       const printPages = window.api?.printPages
-      if (!printPages) return
+      if (!printPages) return false
+      const { orientation, ...printOptions } = opts?.options ?? {}
       set({ busy: true, status: '인쇄 준비 중' })
       try {
-        const prepared = await pagesToPrintPages(target, (status) => set({ status }))
-        set({ status: '인쇄 창을 여는 중' })
-        const result = await printPages(prepared, doc ? fileStem(doc.name) : 'DocuEdit')
+        const prepared = await pagesToPrintPages(target, (status) => set({ status }), orientation ?? 'auto')
+        set({ status: printOptions.useSystemDialog ? '인쇄 창을 여는 중' : '인쇄하는 중' })
+        const result = await printPages(prepared, doc ? fileStem(doc.name) : 'DocuEdit', printOptions)
         if (result.printed) {
           set({ toast: '인쇄를 시작했습니다.' })
-        } else if (!result.cancelled && result.error) {
+          return true
+        }
+        if (!result.cancelled && result.error) {
           set({ toast: `인쇄에 실패했습니다. ${result.error}` })
         }
+        return false
       } catch (error) {
         set({ toast: error instanceof Error ? error.message : '인쇄에 실패했습니다.' })
+        return false
       } finally {
         set({ busy: false, status: '' })
       }

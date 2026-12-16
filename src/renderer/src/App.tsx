@@ -5,6 +5,7 @@ import { DropZone } from './components/DropZone'
 import { PageCanvas } from './components/PageCanvas'
 import { PageList } from './components/PageList'
 import { PageOverview } from './components/PageOverview'
+import { PrintPreviewModal } from './components/PrintPreviewModal'
 import { SearchBar } from './components/SearchBar'
 import { PasswordModal } from './components/PasswordModal'
 import { RecoveryDialog, type RecoveryOffer } from './components/RecoveryDialog'
@@ -29,6 +30,7 @@ export default function App() {
   const [signOpen, setSignOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [printPreview, setPrintPreview] = useState<{ initialRange: 'all' | 'current' } | null>(null)
   const [recoveryOffer, setRecoveryOffer] = useState<RecoveryOffer | null>(null)
   const [restoring, setRestoring] = useState(false)
   const [updateOffer, setUpdateOffer] = useState<{
@@ -149,7 +151,7 @@ export default function App() {
         if (event.repeat || document.querySelector('.modal-backdrop')) return
         const state = useStore.getState()
         if (state.busy || state.pages.length === 0) return
-        void state.printDocument()
+        setPrintPreview({ initialRange: 'all' })
         return
       }
       if (withCmd && event.code === 'KeyS') {
@@ -335,6 +337,11 @@ export default function App() {
         onSign={() => setSignOpen(true)}
         onAbout={() => setAboutOpen(true)}
         onShortcuts={() => setShortcutsOpen(true)}
+        onPrint={(selectedOnly) => {
+          const state = useStore.getState()
+          if (state.busy || state.pages.length === 0) return
+          setPrintPreview({ initialRange: selectedOnly ? 'current' : 'all' })
+        }}
         overview={overview}
         onToggleOverview={() => setOverview((open) => !open)}
       />
@@ -370,6 +377,12 @@ export default function App() {
       {signOpen ? <SignatureModal onClose={() => setSignOpen(false)} /> : null}
       {aboutOpen ? <AboutDialog onClose={() => setAboutOpen(false)} /> : null}
       {shortcutsOpen ? <ShortcutsDialog onClose={() => setShortcutsOpen(false)} /> : null}
+      {printPreview ? (
+        <PrintPreviewModal
+          initialRange={printPreview.initialRange}
+          onClose={() => setPrintPreview(null)}
+        />
+      ) : null}
       {recoveryOffer ? (
         <RecoveryDialog
           offer={recoveryOffer}

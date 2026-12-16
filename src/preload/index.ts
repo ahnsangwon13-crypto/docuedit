@@ -131,14 +131,28 @@ contextBridge.exposeInMainWorld('api', {
       })),
       defaultName
     ),
-  printPages: (pages: { data: ArrayBuffer; landscape: boolean }[], title?: string) =>
+  listPrinters: () =>
+    ipcRenderer.invoke('doc:printers') as Promise<{ name: string; displayName: string; isDefault: boolean }[]>,
+  printPages: (
+    pages: { data: ArrayBuffer; landscape: boolean }[],
+    title?: string,
+    options?: {
+      deviceName?: string
+      copies?: number
+      color?: boolean
+      marginMm?: number
+      duplexMode?: 'simplex' | 'longEdge' | 'shortEdge'
+      useSystemDialog?: boolean
+    }
+  ) =>
     ipcRenderer.invoke(
       'doc:print',
       pages.map((page) => ({
         data: new Uint8Array(page.data),
         landscape: page.landscape
       })),
-      title
+      title,
+      options
     ) as Promise<{ printed: boolean; cancelled?: boolean; error?: string }>,
   checkRecovery: () =>
     ipcRenderer.invoke('recovery:check') as Promise<{

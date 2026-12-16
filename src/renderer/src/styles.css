@@ -2270,3 +2270,388 @@ input:focus-visible,
   background: var(--hover);
   color: var(--text);
 }
+
+/* 3.2.0 additions: Chrome-style in-app Print Preview modal */
+.print-preview-backdrop {
+  z-index: 35;
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.print-preview-modal {
+  width: min(1080px, 92vw);
+  height: min(780px, 88vh);
+  display: flex;
+  overflow: hidden;
+  background: var(--chrome);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pop);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.print-preview-stage {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--stage);
+  padding: 28px 32px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.print-preview-sheets {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
+.print-sheet-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.print-sheet {
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.26);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: padding var(--ease);
+}
+
+.print-sheet.portrait {
+  width: min(100%, 440px);
+  aspect-ratio: 210 / 297;
+}
+
+.print-sheet.landscape {
+  width: min(100%, 620px);
+  aspect-ratio: 297 / 210;
+}
+
+.print-sheet-img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.print-sheet-img.grayscale {
+  filter: grayscale(100%);
+}
+
+.print-sheet-loading {
+  color: #6b7280;
+  font-size: 12.5px;
+}
+
+.print-sheet-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.print-preview-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13.5px;
+  text-align: center;
+  padding: 24px;
+}
+
+.print-preview-sidebar {
+  width: 300px;
+  flex: 0 0 300px;
+  display: flex;
+  flex-direction: column;
+  background: var(--chrome);
+  border-left: 1px solid var(--line);
+}
+
+.print-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 14px 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.print-preview-title-group {
+  min-width: 0;
+}
+
+.print-preview-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.print-preview-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.print-preview-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.print-preview-close:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.print-preview-close:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.print-preview-controls {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.print-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.print-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.print-select,
+.print-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--field);
+  color: var(--text);
+  font-size: 13px;
+  transition: border-color var(--ease);
+}
+
+.print-select:hover:not(:disabled),
+.print-input:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.32);
+}
+
+.print-select:focus,
+.print-input:focus {
+  outline: none;
+  border-color: var(--accent-text);
+}
+
+.print-input.invalid {
+  border-color: var(--danger);
+}
+
+.print-input::placeholder {
+  color: #80868b;
+}
+
+.print-seg {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--field);
+}
+
+.print-seg button {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.print-seg button:hover:not(:disabled):not(.active) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.print-seg button.active {
+  background: var(--accent-fill);
+  color: var(--accent-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(110, 168, 254, 0.35);
+}
+
+.print-seg button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.print-custom-range {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.print-field-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--danger);
+}
+
+.print-copies {
+  display: inline-flex;
+  align-items: center;
+  width: 132px;
+  height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--field);
+  overflow: hidden;
+}
+
+.print-copies button {
+  flex: 0 0 34px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--ease);
+}
+
+.print-copies button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.print-copies button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.print-copies input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  text-align: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.print-copies input:focus {
+  outline: none;
+  background: rgba(49, 130, 246, 0.08);
+}
+
+.print-copies input::-webkit-outer-spin-button,
+.print-copies input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.print-preview-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.print-preview-foot button {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--r-control);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease);
+}
+
+.print-btn-secondary {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text);
+}
+
+.print-btn-secondary:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.print-btn-primary {
+  flex: 1;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.print-btn-primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.print-btn-primary:active:not(:disabled) {
+  background: var(--accent-press);
+}
+
+.print-preview-foot button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

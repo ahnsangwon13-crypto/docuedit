@@ -57,6 +57,21 @@ interface UpdateProgress {
   total: number
 }
 
+interface PrinterInfo {
+  name: string
+  displayName: string
+  isDefault: boolean
+}
+
+interface PrintOptions {
+  deviceName?: string
+  copies?: number
+  color?: boolean
+  marginMm?: number
+  duplexMode?: 'simplex' | 'longEdge' | 'shortEdge'
+  useSystemDialog?: boolean
+}
+
 interface Window {
   api: {
     openFiles: () => Promise<OpenedFile[]>
@@ -98,9 +113,11 @@ interface Window {
     listFonts?: () => Promise<{ en: string; ko: string }[]>
     savePdf: (data: ArrayBuffer, defaultName?: string, overwritePath?: string, title?: string) => Promise<SaveResult>
     saveImages: (files: { name: string; data: ArrayBuffer }[], defaultName?: string) => Promise<SaveResult>
+    listPrinters?: () => Promise<PrinterInfo[]>
     printPages?: (
       pages: { data: ArrayBuffer; landscape: boolean }[],
-      title?: string
+      title?: string,
+      options?: PrintOptions
     ) => Promise<{ printed: boolean; cancelled?: boolean; error?: string }>
     checkRecovery?: () => Promise<{
       savedAt: number
