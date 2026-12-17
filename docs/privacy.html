@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>개인정보처리방침 — DocuEdit</title>
+    <meta name="description" content="DocuEdit 개인정보처리방침. 모든 서류 처리와 글자 인식은 사용자 PC 내부에서만 오프라인으로 수행됩니다." />
+    <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+    <link
+      rel="stylesheet"
+      as="style"
+      crossorigin
+      href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <style>
+      .policy {
+        padding: 72px 0 96px;
+      }
+      .policy-box {
+        max-width: 760px;
+      }
+      .policy h1 {
+        margin: 0 0 10px;
+        font-size: 32px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+      .policy-date {
+        margin: 0 0 36px;
+        font-size: 14px;
+        color: var(--ink-muted);
+      }
+      .policy h2 {
+        margin: 32px 0 10px;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+      .policy p,
+      .policy li {
+        font-size: 15px;
+        line-height: 1.75;
+        color: var(--ink-secondary);
+      }
+      .policy ul {
+        padding-left: 20px;
+        margin: 8px 0 0;
+      }
+      .policy-en {
+        margin-top: 48px;
+        padding-top: 32px;
+        border-top: 1px solid var(--line);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="brand" href="./index.html" aria-label="DocuEdit 홈">
+          <img src="./assets/icon.svg" alt="" width="28" height="28" />
+          <span class="wordmark">Docu<span>Edit</span></span>
+        </a>
+        <a class="btn btn-ghost btn-sm" href="./index.html">홈으로</a>
+      </div>
+    </header>
+
+    <main class="policy">
+      <div class="container policy-box">
+        <h1>개인정보처리방침</h1>
+        <p class="policy-date">시행일: 2026년 12월 17일 · 적용 대상: DocuEdit Windows 데스크톱 앱 및 공식 다운로드 사이트</p>
+
+        <h2>1. 수집하는 개인정보</h2>
+        <p>
+          <strong>DocuEdit는 사용자의 개인정보를 수집하지 않습니다.</strong> 회원가입, 로그인, 사용 통계(애널리틱스), 광고 추적 SDK를 일절 포함하지 않습니다.
+        </p>
+
+        <h2>2. 문서 및 이미지 처리 방식 (100% 로컬 처리)</h2>
+        <p>
+          사용자가 DocuEdit에서 여는 PDF, JPG, PNG 파일과 글자 인식(OCR) 결과, 텍스트·서명·가리기 편집 내용은 모두 <strong>사용자 PC 내부에서만 처리</strong>되며 외부 서버로 전송되지 않습니다.
+        </p>
+        <ul>
+          <li>서명 보관함, 마지막 사용 글꼴 등 편의 설정은 사용자 PC의 로컬 앱 데이터에만 저장됩니다.</li>
+          <li>비정상 종료 대비 자동 복구 데이터는 정상 종료 시 삭제되며, 클립보드 붙여넣기 임시 이미지도 종료 시 자동으로 정리됩니다.</li>
+        </ul>
+
+        <h2>3. 네트워크 통신</h2>
+        <p>
+          DocuEdit가 인터넷에 접속하는 유일한 경우는 <strong>프로그램 실행 시 1회 새 버전이 있는지 확인</strong>하기 위해 공개 GitHub 릴리스의 버전 안내 파일(<code>updates.json</code>)을 읽을 때뿐입니다. 이때 사용자 문서나 개인 식별 정보는 전송되지 않으며, 오프라인 환경에서도 모든 편집 기능이 정상 동작합니다.
+        </p>
+
+        <h2>4. 문의</h2>
+        <p>
+          개인정보 보호와 관련한 문의는 제작자(Sang-won Ahn) 또는
+          <a href="https://github.com/ahnsangwon13-crypto/docuedit/issues" target="_blank" rel="noopener noreferrer" style="color: var(--brand); font-weight: 600;">GitHub 저장소</a>를 통해 남겨 주시기 바랍니다.
+        </p>
+
+        <section class="policy-en">
+          <h2>Privacy Policy (English Summary)</h2>
+          <p>
+            DocuEdit does not collect, store, or transmit any personal data, telemetry, or user documents. All PDF/image editing, OCR text recognition, signature storage, and exporting happen 100% locally on your Windows PC. The only network request made by the app is a read-only check on startup for newer public releases via GitHub Releases (<code>updates.json</code>), sending no user content or identifiers.
+          </p>
+        </section>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="./assets/icon.svg" alt="" width="20" height="20" />
+          <span class="wordmark">Docu<span>Edit</span></span>
+        </div>
+        <p class="footer-copy">Created by Sang-won Ahn · Copyright © 2026 Sang-won Ahn. All rights reserved.</p>
+      </div>
+    </footer>
+  </body>
+</html>

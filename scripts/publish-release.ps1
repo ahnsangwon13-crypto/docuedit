@@ -177,6 +177,23 @@ $shimId = Get-ReleaseId $ShimTag
 if (-not $shimId) { throw "Shim release $ShimTag not found" }
 Send-Asset $shimId $manifestPath 'updates.json'
 
+$docsReleasePath = Join-Path $root 'docs\release.json'
+if (Test-Path (Split-Path $docsReleasePath -Parent)) {
+  $siteSize = if ($stagedSetup -and (Test-Path -LiteralPath $stagedSetup)) { (Get-Item -LiteralPath $stagedSetup).Length } else { $null }
+  $siteDate = if ($notesData.history.Count -gt 0 -and $notesData.history[0].date) { $notesData.history[0].date } else { (Get-Date -Format 'yyyy-MM-dd') }
+  $siteManifest = [ordered]@{
+    version = $version
+    date = $siteDate
+    url = $url
+    sizeBytes = $siteSize
+    sha256 = $setupSha256
+    notes = @($notesData.notes)
+    history = @($notesData.history)
+  }
+  [System.IO.File]::WriteAllText($docsReleasePath, ($siteManifest | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding $false))
+  Write-Host "Updated docs/release.json for v$version"
+}
+
 if ($stagedSetup) { Remove-Item -Force $stagedSetup }
 Write-Host "Published $tag"
 Write-Host "  bundle:    $bundleUrl"
