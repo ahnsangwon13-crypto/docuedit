@@ -400,8 +400,12 @@ input:focus-visible,
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: 148px 1fr;
+  grid-template-columns: 156px 1fr;
   min-height: 0;
+}
+
+.workspace.sidebar-collapsed {
+  grid-template-columns: 36px 1fr;
 }
 
 .workspace.overview-mode {
@@ -487,12 +491,81 @@ input:focus-visible,
 }
 
 .sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   background: var(--chrome);
   border-right: 1px solid var(--line);
-  overflow: auto;
-  padding: 14px 16px;
+  overflow: hidden;
+}
+
+.sidebar-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sidebar-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.sidebar-toggle-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sidebar-toggle-btn:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
+.sidebar-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 6px;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.sidebar-footer {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--chrome);
+}
+
+.sidebar-collapsed-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 6px;
+  background: var(--chrome);
+  border-right: 1px solid var(--line);
 }
 
 .page-card {
@@ -568,8 +641,10 @@ input:focus-visible,
 }
 
 /* Top padding leaves room for the mode bar; top + bottom must stay 64px to match fit() in PageCanvas. */
+/* width: max-content ensures wide zoomed pages grow the scroll container rather than clipping off to negative scrollLeft. */
 .stage-sizer {
   box-sizing: border-box;
+  width: max-content;
   min-width: 100%;
   min-height: 100%;
   display: flex;
@@ -580,6 +655,7 @@ input:focus-visible,
 
 .stage-inner {
   position: relative;
+  flex: 0 0 auto;
   isolation: isolate;
   box-shadow: var(--shadow-page);
   background: #fff;
@@ -732,6 +808,24 @@ input:focus-visible,
 
 .overlay-toolbar.below {
   transform: none;
+}
+
+.overlay-toolbar.docked {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  z-index: 26;
+  height: 36px;
+  max-width: calc(100% - 24px);
+  padding: 3px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--chrome);
+  transform: translateX(-50%);
+}
+
+.overlay-toolbar.docked::-webkit-scrollbar {
+  display: none;
 }
 
 .overlay-toolbar select,
@@ -1159,6 +1253,43 @@ input:focus-visible,
   font-weight: 600;
 }
 
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.modal-head h2 {
+  margin: 0;
+}
+
+.modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.modal-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.modal-close:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
 .modal-file {
   margin: 0 0 8px;
   color: var(--text);
@@ -1211,6 +1342,92 @@ input:focus-visible,
   background: #fff;
   touch-action: none;
   color-scheme: light;
+}
+
+.modal canvas.sig-pad.checkerboard {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #e5e7eb 25%, transparent 25%),
+    linear-gradient(-45deg, #e5e7eb 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e5e7eb 75%),
+    linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.sig-pen-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sig-pen-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sig-pen-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--chrome);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease), border-color var(--ease);
+}
+
+.sig-pen-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sig-pen-btn.active {
+  background: var(--accent-fill);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.sig-pen-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sig-color-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--chrome);
+  cursor: pointer;
+  transition: border-color var(--ease), transform var(--ease);
+}
+
+.sig-color-btn:hover {
+  border-color: var(--text);
+}
+
+.sig-color-btn.active {
+  border-color: var(--accent-text);
+  box-shadow: 0 0 0 2px var(--accent-fill);
+}
+
+.sig-color-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: block;
 }
 
 .modal-actions {
@@ -1491,8 +1708,9 @@ input:focus-visible,
   filter: brightness(1.08);
 }
 
-.mode-bar ~ .search-bar {
-  top: 40px;
+.mode-bar ~ .search-bar,
+.overlay-toolbar.docked ~ .search-bar {
+  top: 46px;
 }
 
 .search-field {
@@ -1930,9 +2148,12 @@ input:focus-visible,
 }
 
 .sidebar-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   width: 100%;
-  margin-top: 8px;
-  height: 34px;
+  height: 32px;
   border: 1px dashed var(--line-strong);
   border-radius: var(--r-control);
   background: transparent;
@@ -1940,7 +2161,7 @@ input:focus-visible,
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: background var(--ease), color var(--ease), border-color var(--ease);
+  transition: background-color var(--ease), color var(--ease), border-color var(--ease);
 }
 
 .sidebar-add-btn:hover {
@@ -1981,6 +2202,10 @@ input:focus-visible,
 }
 
 .overview-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: 30px;
   padding: 0 10px;
   border: 1px solid var(--line-strong);
@@ -1990,6 +2215,7 @@ input:focus-visible,
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease), color var(--ease);
 }
 
 .overview-actions button:hover:not(:disabled) {

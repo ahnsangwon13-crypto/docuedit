@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { IconClose } from './icons'
 
 interface ShortcutsDialogProps {
   onClose: () => void
@@ -23,19 +24,23 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
     items: [
       ['O', '서류 열기'],
       ['Ctrl + S / Ctrl + Shift + S', '저장 / 다른 이름으로 저장'],
-      ['Ctrl + P', '인쇄'],
+      ['Ctrl + P', '인쇄 미리보기'],
       ['Ctrl + Z / Z', '되돌리기'],
       ['Ctrl + Y / Ctrl + Shift + Z', '다시 실행'],
+      ['Ctrl + C / Ctrl + V', '글상자·서명·이미지 복제 및 스크린샷 붙여넣기'],
+      ['방향키 / Shift + 방향키', '선택한 개체 1px / 10px 미세 이동'],
       ['Ctrl + F', '찾기 및 모두 바꾸기'],
       ['Ctrl + Shift + C', '현재 페이지 전체 인식 글자 복사']
     ]
   },
   {
-    title: '보기 · 이동',
+    title: '보기 · 탐색',
     items: [
-      ['Ctrl + + / - / 0', '확대 / 축소 / 창에 맞춤'],
+      ['Ctrl + 휠 / + / - / 0', '커서 기준 확대·축소 / 창에 맞춤'],
       ['Space + 드래그', '화면 끌기 (손바닥 이동)'],
-      ['PageUp / PageDown', '이전 / 다음 페이지'],
+      ['휠 / PageUp·PageDown / ←·→', '이전 / 다음 페이지'],
+      ['Ctrl + B', '페이지 목록 접기 / 펼치기'],
+      ['Ctrl + W / Ctrl + Tab', '탭 닫기 / 전환'],
       ['F1 / ?', '단축키 안내 열기'],
       ['Esc', '선택 모드로 돌아가기 / 창 닫기']
     ]
@@ -63,7 +68,18 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal shortcuts-dialog" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" onClick={(e) => e.stopPropagation()}>
-        <h2 id="shortcuts-title">단축키 안내</h2>
+        <div className="modal-head">
+          <h2 id="shortcuts-title">단축키 안내</h2>
+          <button
+            type="button"
+            className="modal-close"
+            title="닫기"
+            aria-label="닫기"
+            onClick={onClose}
+          >
+            <IconClose size={16} />
+          </button>
+        </div>
         <div className="shortcuts-groups">
           {GROUPS.map((group) => (
             <div key={group.title} className="shortcuts-group">

@@ -8,21 +8,51 @@ import {
   type SavedStamp
 } from '../lib/stampStore'
 import { useStore } from '../store'
+import { IconClose, IconPen } from './icons'
 
 interface SignatureModalProps {
   onClose: () => void
 }
 
+const PEN_WIDTHS = [
+  { value: 1.8, label: '가늘게' },
+  { value: 2.6, label: '보통' },
+  { value: 4.0, label: '굵게' }
+] as const
+
+const PEN_COLORS = [
+  { value: '#111827', label: '검정' },
+  { value: '#1d4ed8', label: '파랑' },
+  { value: '#dc2626', label: '빨강' }
+] as const
+
 export function SignatureModal({ onClose }: SignatureModalProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drawing = useRef(false)
   const loadedImageRef = useRef<HTMLImageElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   const [stamps, setStamps] = useState<SavedStamp[]>(() => loadSavedStamps())
   const [transparentBg, setTransparentBg] = useState(true)
   const [hasLoadedImage, setHasLoadedImage] = useState(false)
+  const [hasInk, setHasInk] = useState(false)
+  const [penWidth, setPenWidth] = useState<number>(2.6)
+  const [penColor, setPenColor] = useState<string>('#111827')
   const [label, setLabel] = useState('')
   const [saving, setSaving] = useState(false)
   const [vaultError, setVaultError] = useState<string | null>(null)
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onCloseRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -33,8 +63,9 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
     canvas.width = canvas.clientWidth * ratio
     canvas.height = canvas.clientHeight * ratio
     ctx.scale(ratio, ratio)
-    ctx.lineWidth = 2.2
+    ctx.lineWidth = 2.6
     ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
     ctx.strokeStyle = '#111827'
   }, [])
 
@@ -82,17 +113,29 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
     drawing.current = true
     event.currentTarget.setPointerCapture(event.pointerId)
     const { x, y } = point(event)
+    ctx.lineWidth = penWidth
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.strokeStyle = penColor
     ctx.beginPath()
     ctx.moveTo(x, y)
+    ctx.lineTo(x + 0.01, y)
+    ctx.stroke()
+    setHasInk(true)
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLCanvasElement>): void {
     if (!drawing.current) return
     const ctx = event.currentTarget.getContext('2d')
     if (!ctx) return
+    ctx.lineWidth = penWidth
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.strokeStyle = penColor
     const { x, y } = point(event)
     ctx.lineTo(x, y)
     ctx.stroke()
+    setHasInk(true)
   }
 
   function onPointerUp(): void {
@@ -102,6 +145,7 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
   function clear(): void {
     loadedImageRef.current = null
     setHasLoadedImage(false)
+    setHasInk(false)
     setVaultError(null)
     const canvas = canvasRef.current
     const ctx = canvas?.getContext('2d')
@@ -130,6 +174,7 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
   }
 
   function confirm(): void {
+    if (!hasInk) return
     const dataUrl = exportCanvasDataUrl()
     if (!dataUrl) return
     useStore.getState().setPendingSignature(dataUrl)
@@ -137,7 +182,7 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
   }
 
   async function saveToVault(): Promise<void> {
-    if (saving) return
+    if (saving || !hasInk) return
     const rawDataUrl = exportCanvasDataUrl()
     if (!rawDataUrl) return
     setSaving(true)
@@ -168,6 +213,7 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
 
   function loadImage(event: React.ChangeEvent<HTMLInputElement>): void {
     const file = event.target.files?.[0]
+    event.target.value = ''
     if (!file) return
     setVaultError(null)
     const url = URL.createObjectURL(file)
@@ -175,6 +221,7 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
     image.onload = () => {
       loadedImageRef.current = image
       setHasLoadedImage(true)
+      setHasInk(true)
       if (!label) setLabel(file.name.replace(/\.[^.]+$/, '').slice(0, 14))
       drawLoadedImage(image, transparentBg)
       URL.revokeObjectURL(url)
@@ -189,8 +236,25 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal signature-dialog" onClick={(event) => event.stopPropagation()}>
-        <h2>서명 · 도장</h2>
+      <div
+        className="modal signature-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="signature-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="modal-head">
+          <h2 id="signature-title">서명 · 도장 넣기</h2>
+          <button
+            type="button"
+            className="modal-close"
+            title="닫기"
+            aria-label="닫기"
+            onClick={onClose}
+          >
+            <IconClose size={16} />
+          </button>
+        </div>
         {stamps.length > 0 ? (
           <div className="stamp-vault">
             <p className="stamp-vault-label">저장된 서명 · 도장 (클릭해 바로 붙이기)</p>
@@ -218,8 +282,40 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
             </div>
           </div>
         ) : null}
+        <div className="sig-pen-bar" role="toolbar" aria-label="펜 설정">
+          <div className="sig-pen-group" role="group" aria-label="펜 굵기">
+            <IconPen size={15} />
+            {PEN_WIDTHS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`sig-pen-btn${penWidth === item.value ? ' active' : ''}`}
+                aria-pressed={penWidth === item.value}
+                onClick={() => setPenWidth(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="sig-pen-colors" role="group" aria-label="펜 색상">
+            {PEN_COLORS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`sig-color-btn${penColor === item.value ? ' active' : ''}`}
+                title={item.label}
+                aria-label={item.label}
+                aria-pressed={penColor === item.value}
+                onClick={() => setPenColor(item.value)}
+              >
+                <span className="sig-color-swatch" style={{ backgroundColor: item.value }} />
+              </button>
+            ))}
+          </div>
+        </div>
         <canvas
           ref={canvasRef}
+          className={`sig-pad${transparentBg ? ' checkerboard' : ''}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -242,7 +338,7 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
               value={label}
               onChange={(event) => setLabel(event.target.value)}
             />
-            <button type="button" onClick={() => void saveToVault()} disabled={saving}>
+            <button type="button" onClick={() => void saveToVault()} disabled={saving || !hasInk}>
               보관함에 저장
             </button>
           </div>
@@ -263,7 +359,7 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
           <button type="button" onClick={onClose}>
             취소
           </button>
-          <button type="button" className="primary" onClick={confirm}>
+          <button type="button" className="primary" onClick={confirm} disabled={!hasInk}>
             페이지에 붙이기
           </button>
         </div>

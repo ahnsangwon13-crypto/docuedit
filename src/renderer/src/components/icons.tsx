@@ -244,3 +244,32 @@ export const IconHelp = () => (
     <circle cx="12" cy="16.8" r="0.6" fill="currentColor" />
   </Icon>
 )
+
+export const IconSidebar = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+    <path d="M9 4.5v15" />
+  </Icon>
+)
+
+export const IconCheckSquare = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="4" y="4" width="16" height="16" rx="2.5" />
+    <path d="M8.5 12.2l2.3 2.3 4.7-5" />
+  </Icon>
+)
+
+export const IconExport = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M12 15V4.5" />
+    <path d="M8 8.5L12 4.5l4 4" />
+    <path d="M4.5 14.5v3.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3.5" />
+  </Icon>
+)
+
+export const IconPen = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M15.5 4.5l4 4L9 19H5v-4z" />
+    <path d="M13 7l4 4" />
+  </Icon>
+)

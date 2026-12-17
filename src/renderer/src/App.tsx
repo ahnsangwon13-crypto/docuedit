@@ -16,11 +16,13 @@ import { UpdateDialog } from './components/UpdateDialog'
 import { UnsavedDialog } from './components/UnsavedDialog'
 import { clipboardHasImage, dropImagesOnPage, imageFilesFromPaste, insertClipboardImage, insertPastedImages, isRasterImage, isTypingTarget, ocrPasteBlocked, pasteSignatureClip } from './lib/clipboardImage'
 import { restoreRecoveryDocuments } from './lib/recovery'
-import { settleDirtyDocuments, unsavedPromptOpen } from './lib/unsaved'
+import { requestCloseDocument, settleDirtyDocuments, unsavedPromptOpen } from './lib/unsaved'
 import { enterCrop, enterMask, enterRedact, enterSelect, enterText, idleShortcut, openDocuments, pickAndInsertImages } from './lib/tools'
 import { openedToFiles, tagSourcePath } from './lib/files'
 import { koreanFonts } from './lib/fonts'
 import { useStore } from './store'
+
+const SIDEBAR_COLLAPSED_KEY = 'docuedit.sidebarCollapsed'
 
 export default function App() {
   const documents = useStore((s) => s.documents)
@@ -42,6 +44,22 @@ export default function App() {
   const [overview, setOverview] = useState(false)
   const overviewRef = useRef(overview)
   overviewRef.current = overview
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(SIDEBAR_COLLAPSED_KEY)
+      return saved === 'true' || saved === '1'
+    } catch {
+      return false
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(sidebarCollapsed))
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [sidebarCollapsed])
 
   useEffect(() => {
     if (busy) return
@@ -145,6 +163,36 @@ export default function App() {
           event.preventDefault()
           void insertClipboardImage()
         }
+      }
+      if (withCmd && !event.shiftKey && !event.altKey && event.code === 'KeyW') {
+        if (document.querySelector('.modal-backdrop')) return
+        const state = useStore.getState()
+        if (state.busy || state.documents.length === 0 || !state.activeDocId) return
+        event.preventDefault()
+        if (event.repeat) return
+        void requestCloseDocument(state.activeDocId)
+        return
+      }
+      if (withCmd && !event.altKey && event.key === 'Tab') {
+        if (document.querySelector('.modal-backdrop')) return
+        const state = useStore.getState()
+        if (state.documents.length <= 1) return
+        event.preventDefault()
+        const index = state.documents.findIndex((doc) => doc.id === state.activeDocId)
+        const step = event.shiftKey ? -1 : 1
+        const nextIndex = index < 0 ? 0 : (index + step + state.documents.length) % state.documents.length
+        const nextDoc = state.documents[nextIndex]
+        if (nextDoc) state.selectDocument(nextDoc.id)
+        return
+      }
+      if (withCmd && !event.shiftKey && !event.altKey && event.code === 'KeyB') {
+        if (isTypingTarget(target) || document.querySelector('.modal-backdrop')) return
+        const state = useStore.getState()
+        if (state.documents.length === 0) return
+        event.preventDefault()
+        if (event.repeat) return
+        setSidebarCollapsed((prev) => !prev)
+        return
       }
       if (withCmd && event.code === 'KeyP' && !event.shiftKey) {
         event.preventDefault()
@@ -293,8 +341,15 @@ export default function App() {
           return
         }
       }
+      if ((event.key === 'PageUp' || event.key === 'PageDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.defaultPrevented || isTypingTarget(target) || document.querySelector('.modal-backdrop, .pop-menu')) return
+        if (useStore.getState().pages.length === 0) return
+        event.preventDefault()
+        useStore.getState().selectAdjacentPage(event.key === 'PageDown' ? 1 : -1)
+        return
+      }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+        if (event.defaultPrevented || isTypingTarget(target) || document.querySelector('.modal-backdrop, .pop-menu')) return
         event.preventDefault()
         useStore.getState().selectAdjacentPage(event.key === 'ArrowRight' ? 1 : -1)
         return
@@ -350,7 +405,15 @@ export default function App() {
           <DropZone />
         </div>
       ) : (
-        <div className={overview ? 'workspace overview-mode' : 'workspace'}>
+        <div
+          className={
+            overview
+              ? 'workspace overview-mode'
+              : sidebarCollapsed
+                ? 'workspace sidebar-collapsed'
+                : 'workspace'
+          }
+        >
           {overview ? (
             <>
               <PageOverview
@@ -363,7 +426,10 @@ export default function App() {
             </>
           ) : (
             <>
-              <PageList />
+              <PageList
+                collapsed={sidebarCollapsed}
+                onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+              />
               <div className="stage-area">
                 <PageCanvas />
                 <SearchBar />

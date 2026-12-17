@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { clearSignatureClipboardMemory, clipboardHasImage, copyImageUrlToClipboard, copySignatureClip, imageFilesFromPaste, insertClipboardImage, insertPastedImages, pasteSignatureClip, setOcrPasteGuard } from '../lib/clipboardImage'
 import { prepareRedact, redactPlan } from '../lib/redact'
@@ -440,12 +440,12 @@ function writeClipboard(text: string, keepTextClip = false): boolean {
   if (!text) return false
   clearSignatureClipboardMemory()
   if (!keepTextClip) clearTextOverlayClip()
-  let ok = false
   try {
-    if (window.api?.writeClipboard?.(text)) ok = true
+    if (window.api?.writeClipboard?.(text)) return true
   } catch {
     /* fallback */
   }
+  let ok = false
   try {
     const el = document.createElement('textarea')
     el.value = text
@@ -454,7 +454,7 @@ function writeClipboard(text: string, keepTextClip = false): boolean {
     el.style.left = '-9999px'
     el.style.top = '0'
     document.body.appendChild(el)
-    el.focus()
+    el.focus({ preventScroll: true })
     el.select()
     if (document.execCommand('copy')) ok = true
     el.remove()
@@ -523,7 +523,6 @@ export function PageCanvas() {
   const currentHitRef = useRef<HTMLDivElement>(null)
   const [fitScale, setFitScale] = useState(1)
   const [hand, setHand] = useState(false)
-  const [panPos, setPanPos] = useState({ x: 0, y: 0 })
   const [editingId, setEditingId] = useState<string | null>(null)
   const drag = useRef<{
     overlayId: string
@@ -544,11 +543,29 @@ export function PageCanvas() {
   const textDraw = useRef<{ originX: number; originY: number; x: number; y: number; moved: boolean } | null>(null)
   const skipStageClick = useRef(false)
   const spaceHeld = useRef(false)
-  const pan = useRef<{ x: number; y: number; ox: number; oy: number; nx: number; ny: number } | null>(null)
+  const pan = useRef<{ startX: number; startY: number; startScrollLeft: number; startScrollTop: number } | null>(null)
   const didPan = useRef(false)
   const innerRef = useRef<HTMLDivElement>(null)
-  const panPosRef = useRef(panPos)
-  const scrollFreeze = useRef({ left: 0, top: 0 })
+  const zoomAnchorRef = useRef<{
+    pointerX: number
+    pointerY: number
+    fracX: number
+    fracY: number
+  } | null>(null)
+  const prevViewRef = useRef<{
+    pageId: string
+    pageWidth: number
+    pageHeight: number
+    width: number
+    height: number
+    scrollLeft: number
+    scrollTop: number
+    innerLeft: number
+    innerTop: number
+    clientWidth: number
+    clientHeight: number
+  } | null>(null)
+  const lastWheelFlipRef = useRef(0)
   const lastPagePt = useRef({ x: 40, y: 40 })
   const selectDrag = useRef<{ startIndex: number; originX: number; originY: number; moved: boolean } | null>(null)
   const clickRun = useRef({ time: 0, x: 0, y: 0, count: 0 })
@@ -578,7 +595,6 @@ export function PageCanvas() {
     finish: () => undefined
   })
   const selRef = useRef<typeof sel>(null)
-  panPosRef.current = panPos
   pageRef.current = page
   toolRef.current = tool
   editingIdRef.current = editingId
@@ -598,12 +614,27 @@ export function PageCanvas() {
     return () => setOcrPasteGuard(false)
   }, [selectedText])
 
+  const hasPage = Boolean(page)
+
   useEffect(() => {
     function fit(): void {
       if (!page || !stageRef.current) return
+      const stage = stageRef.current
+      const inner = innerRef.current
+      const prev = prevViewRef.current
+      if (prev && inner && prev.pageId === page.id) {
+        const sr = stage.getBoundingClientRect()
+        const ir = inner.getBoundingClientRect()
+        prev.scrollLeft = stage.scrollLeft
+        prev.scrollTop = stage.scrollTop
+        prev.innerLeft = stage.scrollLeft + (ir.left - sr.left)
+        prev.innerTop = stage.scrollTop + (ir.top - sr.top)
+        prev.clientWidth = stage.clientWidth
+        prev.clientHeight = stage.clientHeight
+      }
       const pad = 64
-      const maxW = Math.max(240, stageRef.current.clientWidth - pad)
-      const maxH = Math.max(240, stageRef.current.clientHeight - pad)
+      const maxW = Math.max(240, stage.clientWidth - pad)
+      const maxH = Math.max(240, stage.clientHeight - pad)
       setFitScale(Math.min(maxW / page.width, maxH / page.height))
     }
     fit()
@@ -614,40 +645,76 @@ export function PageCanvas() {
   useEffect(() => {
     const stage = stageRef.current
     if (!stage) return
-    function onWheel(event: WheelEvent): void {
-      if (!event.ctrlKey && !event.metaKey) return
-      event.preventDefault()
-      if (event.deltaY < 0) useStore.getState().zoomIn()
-      else useStore.getState().zoomOut()
+
+    function onStageScroll(): void {
+      const prev = prevViewRef.current
+      if (!prev || !stage) return
+      prev.scrollLeft = stage.scrollLeft
+      prev.scrollTop = stage.scrollTop
+      prev.clientWidth = stage.clientWidth
+      prev.clientHeight = stage.clientHeight
     }
+
+    function onWheel(event: WheelEvent): void {
+      if (!stage) return
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault()
+        const inner = innerRef.current
+        const prevW = displayWidthRef.current
+        const prevH = displayHeightRef.current
+        let candidateAnchor: { pointerX: number; pointerY: number; fracX: number; fracY: number } | null = null
+        if (inner && prevW > 0 && prevH > 0) {
+          const stageRect = stage.getBoundingClientRect()
+          const innerRect = inner.getBoundingClientRect()
+          const pointerX = event.clientX - stageRect.left
+          const pointerY = event.clientY - stageRect.top
+          const innerLeftInScroll = stage.scrollLeft + (innerRect.left - stageRect.left)
+          const innerTopInScroll = stage.scrollTop + (innerRect.top - stageRect.top)
+          candidateAnchor = {
+            pointerX,
+            pointerY,
+            fracX: (stage.scrollLeft + pointerX - innerLeftInScroll) / prevW,
+            fracY: (stage.scrollTop + pointerY - innerTopInScroll) / prevH
+          }
+        }
+        const store = useStore.getState()
+        const prevZoom = store.zoom
+        if (event.deltaY < 0) store.zoomIn()
+        else store.zoomOut()
+        if (useStore.getState().zoom !== prevZoom) {
+          zoomAnchorRef.current = candidateAnchor
+        }
+        return
+      }
+
+      if (event.shiftKey || event.altKey) return
+      if (spaceHeld.current || pan.current) return
+      if (isTypingTarget(event.target) || editingIdRef.current || sessionRef.current || menuOpenRef.current) return
+      if (document.querySelector('.modal-backdrop, .pop-menu')) return
+      if (stage.scrollHeight > stage.clientHeight + 2) return
+      if (Math.abs(event.deltaY) < 4 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+      event.preventDefault()
+      const now = performance.now()
+      if (now - lastWheelFlipRef.current < 220) return
+      lastWheelFlipRef.current = now
+      useStore.getState().selectAdjacentPage(event.deltaY > 0 ? 1 : -1)
+    }
+
     stage.addEventListener('wheel', onWheel, { passive: false })
-    return () => stage.removeEventListener('wheel', onWheel)
-  }, [])
+    stage.addEventListener('scroll', onStageScroll, { passive: true })
+    return () => {
+      stage.removeEventListener('wheel', onWheel)
+      stage.removeEventListener('scroll', onStageScroll)
+    }
+  }, [hasPage])
 
   useEffect(() => {
-    function freezeScroll(): void {
-      const stage = stageRef.current
-      if (!stage) return
-      scrollFreeze.current = { left: stage.scrollLeft, top: stage.scrollTop }
-    }
-
-    function restoreScroll(): void {
-      const stage = stageRef.current
-      if (!stage) return
-      stage.scrollLeft = scrollFreeze.current.left
-      stage.scrollTop = scrollFreeze.current.top
-    }
-
     function setHandMode(on: boolean): void {
-      if (on) freezeScroll()
       spaceHeld.current = on
       setHand(on)
       if (!on) {
-        const gesture = pan.current
         pan.current = null
         stageRef.current?.classList.remove('panning')
-        if (gesture) setPanPos({ x: gesture.nx, y: gesture.ny })
-        restoreScroll()
       }
     }
 
@@ -668,10 +735,6 @@ export function PageCanvas() {
       setHandMode(false)
     }
 
-    function onScroll(): void {
-      if (spaceHeld.current) restoreScroll()
-    }
-
     function onBlur(): void {
       setHandMode(false)
     }
@@ -679,13 +742,10 @@ export function PageCanvas() {
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp, true)
     window.addEventListener('blur', onBlur)
-    const stage = stageRef.current
-    stage?.addEventListener('scroll', onScroll)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', onBlur)
-      stage?.removeEventListener('scroll', onScroll)
     }
   }, [page?.id])
 
@@ -694,7 +754,6 @@ export function PageCanvas() {
   }, [searchIndex, page?.id])
 
   useEffect(() => {
-    setPanPos({ x: 0, y: 0 })
     setEditingId(null)
   }, [page?.id])
 
@@ -1119,7 +1178,76 @@ export function PageCanvas() {
   const displayWidth = displaySize.width
   const displayHeight = displaySize.height
   const displayWidthRef = useRef(displayWidth)
+  const displayHeightRef = useRef(displayHeight)
   displayWidthRef.current = displayWidth
+  displayHeightRef.current = displayHeight
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    const inner = innerRef.current
+    if (!page || !stage || !inner) {
+      prevViewRef.current = null
+      zoomAnchorRef.current = null
+      return
+    }
+
+    const prev = prevViewRef.current
+    const samePage =
+      prev !== null &&
+      prev.pageId === page.id &&
+      prev.pageWidth === page.width &&
+      prev.pageHeight === page.height
+
+    if (!samePage) {
+      zoomAnchorRef.current = null
+      stage.scrollLeft = 0
+      stage.scrollTop = 0
+    } else if (prev.width !== displayWidth || prev.height !== displayHeight) {
+      const wheelAnchor = zoomAnchorRef.current
+      zoomAnchorRef.current = null
+
+      const stageRect = stage.getBoundingClientRect()
+      const innerRect = inner.getBoundingClientRect()
+      const newInnerLeft = stage.scrollLeft + (innerRect.left - stageRect.left)
+      const newInnerTop = stage.scrollTop + (innerRect.top - stageRect.top)
+
+      let pointerX: number
+      let pointerY: number
+      let fracX: number
+      let fracY: number
+
+      if (wheelAnchor) {
+        pointerX = wheelAnchor.pointerX
+        pointerY = wheelAnchor.pointerY
+        fracX = wheelAnchor.fracX
+        fracY = wheelAnchor.fracY
+      } else {
+        pointerX = stage.clientWidth / 2
+        pointerY = stage.clientHeight / 2
+        fracX = prev.width > 0 ? (prev.scrollLeft + prev.clientWidth / 2 - prev.innerLeft) / prev.width : 0.5
+        fracY = prev.height > 0 ? (prev.scrollTop + prev.clientHeight / 2 - prev.innerTop) / prev.height : 0.5
+      }
+
+      stage.scrollLeft = Math.max(0, newInnerLeft + fracX * displayWidth - pointerX)
+      stage.scrollTop = Math.max(0, newInnerTop + fracY * displayHeight - pointerY)
+    }
+
+    const finalStageRect = stage.getBoundingClientRect()
+    const finalInnerRect = inner.getBoundingClientRect()
+    prevViewRef.current = {
+      pageId: page.id,
+      pageWidth: page.width,
+      pageHeight: page.height,
+      width: displayWidth,
+      height: displayHeight,
+      scrollLeft: stage.scrollLeft,
+      scrollTop: stage.scrollTop,
+      innerLeft: stage.scrollLeft + (finalInnerRect.left - finalStageRect.left),
+      innerTop: stage.scrollTop + (finalInnerRect.top - finalStageRect.top),
+      clientWidth: stage.clientWidth,
+      clientHeight: stage.clientHeight
+    }
+  }, [page?.id, page?.width, page?.height, displayWidth, displayHeight])
 
   useEffect(() => {
     function onMove(event: PointerEvent | MouseEvent): void {
@@ -1367,37 +1495,37 @@ export function PageCanvas() {
   const scale = displayWidth / page.width
 
   function onStagePointerDown(event: React.PointerEvent<HTMLDivElement>): void {
-    if (!spaceHeld.current || !stageRef.current) return
+    if (!spaceHeld.current || !stageRef.current || event.button !== 0) return
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
     pan.current = {
-      x: event.clientX,
-      y: event.clientY,
-      ox: panPosRef.current.x,
-      oy: panPosRef.current.y,
-      nx: panPosRef.current.x,
-      ny: panPosRef.current.y
+      startX: event.clientX,
+      startY: event.clientY,
+      startScrollLeft: stageRef.current.scrollLeft,
+      startScrollTop: stageRef.current.scrollTop
     }
     didPan.current = false
     stageRef.current.classList.add('panning')
   }
 
   function onStagePointerMove(event: React.PointerEvent<HTMLDivElement>): void {
-    if (!pan.current || !innerRef.current) return
-    const nx = pan.current.ox + (event.clientX - pan.current.x)
-    const ny = pan.current.oy + (event.clientY - pan.current.y)
-    pan.current.nx = nx
-    pan.current.ny = ny
-    if (Math.abs(nx - pan.current.ox) > 2 || Math.abs(ny - pan.current.oy) > 2) didPan.current = true
-    innerRef.current.style.transform = `translate(${snapCss(nx)}px, ${snapCss(ny)}px)`
+    const gesture = pan.current
+    const stage = stageRef.current
+    if (!gesture || !stage) return
+    const dx = event.clientX - gesture.startX
+    const dy = event.clientY - gesture.startY
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) didPan.current = true
+    stage.scrollLeft = gesture.startScrollLeft - dx
+    stage.scrollTop = gesture.startScrollTop - dy
+    if (prevViewRef.current) {
+      prevViewRef.current.scrollLeft = stage.scrollLeft
+      prevViewRef.current.scrollTop = stage.scrollTop
+    }
   }
 
   function onStagePointerUp(): void {
-    const gesture = pan.current
     pan.current = null
     stageRef.current?.classList.remove('panning')
-    if (!gesture) return
-    setPanPos({ x: gesture.nx, y: gesture.ny })
   }
 
   async function onStageClick(event: React.MouseEvent<HTMLDivElement>): Promise<void> {
@@ -1957,6 +2085,9 @@ export function PageCanvas() {
 
   const modePill = MODE_PILL[tool]
   const ocrStatus = status.startsWith('글자 인식') ? status : '글자 인식 중'
+  const selectedTextOverlay = selectedOverlayId
+    ? page.overlays.find((item): item is TextOverlay => item.type === 'text' && item.id === selectedOverlayId)
+    : undefined
 
   return (
     <>
@@ -1974,8 +2105,7 @@ export function PageCanvas() {
         ref={innerRef}
         style={{
           width: displayWidth,
-          height: displayHeight,
-          transform: `translate(${snapCss(panPos.x)}px, ${snapCss(panPos.y)}px)`
+          height: displayHeight
         }}
         onClick={(event) => void onStageClick(event)}
       >
@@ -2197,24 +2327,6 @@ export function PageCanvas() {
             </div>
           )
         })}
-        {page.overlays.map((overlay) => {
-          if (overlay.type !== 'text' || overlay.id !== selectedOverlayId) return null
-          const boxTop = overlay.y * scale
-          const boxLeft = Math.max(0, Math.min(overlay.x * scale, Math.max(0, displayWidth - 460)))
-          const boxHeight = overlay.height * scale
-          const below = boxTop < 40
-          return (
-            <OverlayTextToolbar
-              key={`tb-${overlay.id}`}
-              overlay={overlay}
-              below={below}
-              style={{
-                left: boxLeft,
-                top: below ? boxTop + boxHeight + 6 : boxTop - 6
-              }}
-            />
-          )
-        })}
         {tool === 'regionOcr' && regionResult && regionResult.pageId === page.id
           ? (() => {
               const boxTop = regionResult.box.y * scale
@@ -2284,7 +2396,9 @@ export function PageCanvas() {
         </div>
       ) : null}
     </div>
-      {modePill && (tool !== 'sign' || pendingSignature) ? (
+      {selectedTextOverlay ? (
+        <OverlayTextToolbar key={`tb-${selectedTextOverlay.id}`} overlay={selectedTextOverlay} docked />
+      ) : modePill && (tool !== 'sign' || pendingSignature) ? (
         <div className="mode-bar" role="status">
           <strong>{modePill.label}</strong>
           <span className="mode-bar-desc">{tool === 'redact' && page.ocrWords === undefined ? ocrStatus : modePill.desc}</span>

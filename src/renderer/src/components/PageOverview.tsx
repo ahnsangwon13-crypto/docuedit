@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import type { PageItem } from '../types'
 import { useStore } from '../store'
 import { BLANK_IMAGE, useThumbnail } from '../lib/thumbs'
+import { IconCheckSquare, IconExport, IconRotateLeft, IconRotateRight, IconTrash } from './icons'
 
 function reorderGroup(ids: string[], group: string[], overId: string): string[] {
   const groupSet = new Set(group)
@@ -160,21 +161,24 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
             type="button"
             onClick={() => setSelected(selected.length === pages.length ? (pages[0] ? [pages[0].id] : []) : pages.map((p) => p.id))}
           >
-            {selected.length === pages.length ? '선택 해제' : '전체 선택'}
+            <IconCheckSquare />
+            <span>{selected.length === pages.length ? '선택 해제' : '전체 선택'}</span>
           </button>
           <button
             type="button"
             disabled={selected.length === 0}
             onClick={() => void useStore.getState().rotatePages(selected, 'left')}
           >
-            왼쪽 회전
+            <IconRotateLeft />
+            <span>왼쪽 회전</span>
           </button>
           <button
             type="button"
             disabled={selected.length === 0}
             onClick={() => void useStore.getState().rotatePages(selected, 'right')}
           >
-            오른쪽 회전
+            <IconRotateRight />
+            <span>오른쪽 회전</span>
           </button>
           <button
             type="button"
@@ -182,7 +186,8 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
             disabled={selected.length === 0}
             onClick={() => void useStore.getState().exportSelectedPagesPdf(selected)}
           >
-            선택 PDF 추출
+            <IconExport />
+            <span>선택 PDF 추출</span>
           </button>
           <button
             type="button"
@@ -190,7 +195,8 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
             disabled={selected.length === 0}
             onClick={() => useStore.getState().deletePages(selected)}
           >
-            선택 삭제
+            <IconTrash />
+            <span>선택 삭제</span>
           </button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 {
   "name": "docuedit",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "description": "보조금 서류 편집기",
   "main": "./out/main/index.js",
   "author": {

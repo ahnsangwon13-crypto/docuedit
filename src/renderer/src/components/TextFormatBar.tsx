@@ -38,21 +38,26 @@ function clampFontSize(value: number): number {
 export function OverlayTextToolbar({
   overlay,
   below,
+  docked,
   style
 }: {
   overlay: TextOverlay
   below?: boolean
+  docked?: boolean
   style?: CSSProperties
 }) {
   const page = useStore((s) => s.pages.find((item) => item.id === s.selectedId))
   const fonts = useKoreanFonts()
   if (!page) return null
   const align = overlay.align ?? 'left'
+  const className = docked ? 'overlay-toolbar docked' : `overlay-toolbar${below ? ' below' : ''}`
 
   return (
     <div
-      className={`overlay-toolbar${below ? ' below' : ''}`}
-      style={style}
+      className={className}
+      style={docked ? undefined : style}
+      role="toolbar"
+      aria-label="텍스트 서식"
       onMouseDown={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
