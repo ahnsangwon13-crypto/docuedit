@@ -215,6 +215,7 @@ async function launchSetup(filePath: string): Promise<void> {
 
 export function registerUpdateIpc(): void {
   ipcMain.handle('updates:check', (): Promise<UpdateNotice | null> => {
+    if (Boolean(process.windowsStore)) return Promise.resolve(null)
     if (!checkPromise) {
       checkPromise = (async () => {
         try {
@@ -236,6 +237,7 @@ export function registerUpdateIpc(): void {
   })
 
   ipcMain.handle('updates:install', async (event): Promise<{ ok: boolean }> => {
+    if (Boolean(process.windowsStore)) return { ok: false }
     if (installing || !pending) return { ok: false }
     installing = true
     const offer = pending

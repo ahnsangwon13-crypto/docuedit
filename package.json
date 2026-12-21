@@ -11,7 +11,8 @@
     "start": "node scripts/prepare-tesseract.cjs && node scripts/prepare-pdfjs.cjs && electron-vite dev",
     "dev": "node scripts/prepare-tesseract.cjs && node scripts/prepare-pdfjs.cjs && electron-vite dev",
     "build": "node scripts/prepare-tesseract.cjs && node scripts/prepare-pdfjs.cjs && electron-vite build",
-    "build:win": "node scripts/prepare-tesseract.cjs && node scripts/prepare-pdfjs.cjs && electron-vite build && electron-builder --win nsis --publish never"
+    "build:win": "node scripts/prepare-tesseract.cjs && node scripts/prepare-pdfjs.cjs && electron-vite build && electron-builder --win nsis --publish never",
+    "build:store": "node scripts/prepare-tesseract.cjs && node scripts/prepare-pdfjs.cjs && electron-vite build && electron-builder --win appx --publish never"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

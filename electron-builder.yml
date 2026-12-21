@@ -60,3 +60,12 @@ nsis:
   uninstallDisplayName: DocuEdit
   runAfterFinish: true
   deleteAppDataOnUninstall: false
+appx:
+  applicationId: DocuEdit
+  displayName: DocuEdit
+  backgroundColor: "#3182f6"
+  languages:
+    - ko-KR
+  identityName: "SangwonAhn.DocuEdit"
+  publisher: "CN=6B8ECAD1-8A07-4EC3-AE9B-257CC720C8E3"
+  publisherDisplayName: "Sangwon Ahn"
