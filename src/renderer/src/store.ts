@@ -17,6 +17,7 @@ import {
   type PdfExportResult,
   type PrintOrientation
 } from './lib/export'
+import { pagesToDocx } from './lib/wordExport'
 import { joinWords, sortReadingOrder } from './lib/ocrSelect'
 import { redactPlan } from './lib/redact'
 import { scheduleRecoverySave } from './lib/recovery'
@@ -91,6 +92,7 @@ interface AppState {
   saveDocumentAs: () => Promise<boolean>
   exportPdfAll: () => Promise<void>
   exportImages: (opts?: { selectedOnly?: boolean; format?: ImageSaveFormat }) => Promise<void>
+  exportDocx: (opts?: { selectedOnly?: boolean }) => Promise<void>
   printDocument: (opts?: {
     pageIndices?: number[]
     selectedOnly?: boolean
@@ -563,7 +565,7 @@ export const useStore = create<AppState>((set, get) => {
               ? skippedPassword.length === 1
                 ? `${skippedPassword[0]} 비밀번호 입력을 취소했습니다.`
                 : '비밀번호 입력을 취소한 파일은 열지 않았습니다.'
-              : '지원하는 파일(JPG, PNG, PDF)만 열 수 있습니다.'
+              : '지원하는 파일(JPG, PNG, PDF, Word)만 열 수 있습니다.'
           })
           return
         }
@@ -636,7 +638,8 @@ export const useStore = create<AppState>((set, get) => {
       } catch (error) {
         dropPreviews()
         const message = error instanceof Error ? error.message : '파일을 열지 못했습니다.'
-        set({ toast: message.includes('PDF') ? message : `파일을 열지 못했습니다. ${message}` })
+        const keepMessage = message.includes('PDF') || message.includes('Word') || message.includes('.doc')
+        set({ toast: keepMessage ? message : `파일을 열지 못했습니다. ${message}` })
       } finally {
         set({ busy: false, status: '' })
         void pumpBackgroundOcr()
@@ -1267,6 +1270,45 @@ export const useStore = create<AppState>((set, get) => {
         }
       } catch (error) {
         set({ toast: error instanceof Error ? error.message : '저장에 실패했습니다.' })
+      } finally {
+        set({ busy: false, status: '' })
+      }
+    },
+
+    exportDocx: async (opts) => {
+      const { pages, selectedId, documents, activeDocId, busy } = get()
+      if (busy) return
+      const target = opts?.selectedOnly ? pages.filter((page) => page.id === selectedId) : pages
+      if (target.length === 0) return
+      const activeDoc = documents.find((item) => item.id === activeDocId)
+      set({ busy: true, status: 'Word 문서를 준비하는 중' })
+      try {
+        const readyPages: PageItem[] = []
+        for (let i = 0; i < target.length; i += 1) {
+          const item = target[i]
+          if (item.ocrWords === undefined) {
+            set({
+              status:
+                target.length > 1
+                  ? `글자 인식 중 (${i + 1}/${target.length})`
+                  : '글자 인식 중'
+            })
+            const recognized = await get().ensureOcr(item.id)
+            readyPages.push(recognized ?? item)
+          } else {
+            readyPages.push(item)
+          }
+        }
+        const docxData = await pagesToDocx(readyPages, (status) => set({ status }))
+        const baseName = opts?.selectedOnly
+          ? fileStem(target[0].sourceName)
+          : fileStem(activeDoc?.name || target[0].sourceName)
+        const result = await window.api.saveDocx(docxData, `${baseName}.docx`)
+        if (result.saved) {
+          set({ toast: 'Word(.docx)로 저장했습니다.' })
+        }
+      } catch (error) {
+        set({ toast: error instanceof Error ? error.message : 'Word 저장에 실패했습니다.' })
       } finally {
         set({ busy: false, status: '' })
       }

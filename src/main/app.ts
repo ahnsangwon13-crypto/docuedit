@@ -4,12 +4,13 @@ import { existsSync, rmSync } from 'fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'fs/promises'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { registerAppInfoIpc } from './appInfo'
-import { markBootComplete } from './bundle'
+import { clearPendingBoot, markBootComplete } from './bundle'
 import { installedFonts } from './fonts'
 import { registerPrintIpc } from './print'
 import { clearRecovery, registerRecoveryIpc } from './recovery'
 import { isInstallingUpdate, registerUpdateIpc } from './updates'
 import { recognizeWithWindows, warmupWindowsOcr } from './winOcr'
+import { convertWordToPdf, MAX_WORD_INPUT_BYTES } from './word'
 
 try {
   protocol.registerSchemesAsPrivileged([
@@ -30,6 +31,8 @@ try {
 
 const MIME: Record<string, string> = {
   '.pdf': 'application/pdf',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.doc': 'application/msword',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png'
@@ -407,11 +410,14 @@ if (process.env.DOCUEDIT_USER_DATA) app.setPath('userData', process.env.DOCUEDIT
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
+  // Secondary instance is forwarding argv and quitting normally — NOT a bundle boot crash.
+  clearPendingBoot()
   app.quit()
 } else {
   pendingPaths = collectDocPaths(process.argv)
 
   app.on('second-instance', (_event, argv) => {
+    clearPendingBoot()
     const paths = collectDocPaths(argv)
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
@@ -493,13 +499,29 @@ if (!gotLock) {
       }
     })
 
+    ipcMain.handle('word:toPdf', async (_event, data: unknown, fileName?: unknown) => {
+      let bytes: Uint8Array
+      if (data instanceof Uint8Array) bytes = data
+      else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data)
+      else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+      else if (Array.isArray(data)) bytes = Uint8Array.from(data as number[])
+      else throw new Error('Word 데이터를 읽지 못했습니다.')
+      if (bytes.byteLength === 0 || bytes.byteLength > MAX_WORD_INPUT_BYTES) {
+        throw new Error('Word 파일은 최대 50MB까지 열 수 있습니다.')
+      }
+      const safeName = typeof fileName === 'string' && fileName.trim() ? fileName.trim() : 'document.docx'
+      const pdfBuffer = await convertWordToPdf(bytes, safeName)
+      return new Uint8Array(pdfBuffer)
+    })
+
     ipcMain.handle('dialog:openFiles', async () => {
       const result = await dialog.showOpenDialog({
         title: '서류 열기',
         properties: ['openFile', 'multiSelections'],
         filters: [
-          { name: '서류', extensions: ['pdf', 'jpg', 'jpeg', 'png'] },
+          { name: '서류', extensions: ['pdf', 'docx', 'doc', 'jpg', 'jpeg', 'png'] },
           { name: 'PDF', extensions: ['pdf'] },
+          { name: 'Word 문서', extensions: ['docx', 'doc'] },
           { name: '이미지', extensions: ['jpg', 'jpeg', 'png'] }
         ]
       })
@@ -578,6 +600,30 @@ if (!gotLock) {
         return { saved: true, path: filePath }
       }
     )
+
+    ipcMain.handle('dialog:saveDocx', async (_event, bytes: unknown, defaultName?: string) => {
+      if (
+        (!Array.isArray(bytes) && !(bytes instanceof Uint8Array)) ||
+        bytes.length === 0 ||
+        bytes.length > MAX_SAVE_PDF_BYTES
+      ) {
+        throw new Error('유효하지 않은 Word 데이터입니다.')
+      }
+      const result = await dialog.showSaveDialog({
+        title: 'Word 문서 저장',
+        defaultPath: typeof defaultName === 'string' && defaultName.trim() ? defaultName.trim() : '문서.docx',
+        filters: [{ name: 'Word 문서', extensions: ['docx'] }]
+      })
+      if (result.canceled || !result.filePath) return { saved: false }
+      let filePath = result.filePath
+      if (!filePath.toLowerCase().endsWith('.docx')) filePath += '.docx'
+      const buf =
+        bytes instanceof Uint8Array
+          ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : Buffer.from(bytes)
+      await writeFile(filePath, buf)
+      return { saved: true, path: filePath }
+    })
 
     ipcMain.handle(
       'dialog:saveImages',

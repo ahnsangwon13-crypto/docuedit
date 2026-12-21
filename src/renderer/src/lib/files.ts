@@ -1,4 +1,5 @@
 import type { PageItem } from '../types'
+import { fileStem } from './export'
 import { fileToImageUrl } from './images'
 import { PdfPasswordCancelled, pdfFileToPages, type PdfPageImage } from './pdf'
 import { OCR_REVISION } from './placeNames'
@@ -9,6 +10,20 @@ export function isPdfFile(file: File): boolean {
 
 function isPdf(file: File): boolean {
   return isPdfFile(file)
+}
+
+export function isWordFile(file: File): boolean {
+  const name = file.name.toLowerCase()
+  return (
+    file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    file.type === 'application/msword' ||
+    name.endsWith('.docx') ||
+    name.endsWith('.doc')
+  )
+}
+
+function isWord(file: File): boolean {
+  return isWordFile(file)
 }
 
 function isImage(file: File): boolean {
@@ -23,7 +38,7 @@ function isImage(file: File): boolean {
 }
 
 export function isSupportedFile(file: File): boolean {
-  return isPdf(file) || isImage(file)
+  return isPdf(file) || isWord(file) || isImage(file)
 }
 
 export function toUint8Array(data: unknown): Uint8Array {
@@ -172,6 +187,21 @@ export async function filesToPageGroups(
         }
         throw error
       }
+    } else if (isWord(file)) {
+      onProgress?.(`${file.name} Word 문서를 PDF로 변환하는 중`)
+      const pdfBytes = await window.api.wordToPdf(await file.arrayBuffer(), file.name)
+      const pdfFile = new File([pdfBytes], `${fileStem(file.name)}.pdf`, { type: 'application/pdf' })
+      onProgress?.(`${file.name} 페이지를 읽는 중`)
+      await pdfFileToPages(
+        pdfFile,
+        (current, total) => {
+          onProgress?.(`${file.name} ${current}/${total} 페이지`)
+        },
+        (item) => {
+          pages.push(toPageItem(file.name, item))
+          onPartial?.(file, { name: fileLabel(file.name), pages: [...pages], file })
+        }
+      )
     } else {
       onProgress?.(`${file.name} 불러오는 중`)
       const image = await fileToImageUrl(file)

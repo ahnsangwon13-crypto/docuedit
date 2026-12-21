@@ -2,7 +2,7 @@ import { createWorker, PSM, type Worker } from 'tesseract.js'
 import type { OcrWord } from '../types'
 import { correctPlaceWords } from './placeNames'
 import { loadImage } from './images'
-import { DEFAULT_ENGINE, recognizeGray } from './ocrEngine'
+import { DEFAULT_ENGINE, recognizeGray, type WorkerLike } from './ocrEngine'
 import { rgbaToGray, type GrayImage } from './ocrImage'
 
 let worker: Worker | null = null
@@ -288,7 +288,7 @@ export async function recognizePage(
   const pageW = Math.max(1, pageSize?.width ?? loaded.srcW)
   const pageH = Math.max(1, pageSize?.height ?? loaded.srcH)
   const result = await withTimeout(
-    recognizeGray(ocr, loaded.gray, {
+    recognizeGray(ocr as unknown as WorkerLike, loaded.gray, {
       ...DEFAULT_ENGINE,
       psm: 4,
       fallbackPsms: [6, 3]
@@ -383,7 +383,7 @@ export async function recognizeRegion(
     const ocr = await getWorker()
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
     const gray = rgbaToGray({ width: canvas.width, height: canvas.height, data: pixels.data })
-    const res = await recognizeGray(ocr, gray, { ...DEFAULT_ENGINE, psm: 6, fallbackPsms: [4, 7] })
+    const res = await recognizeGray(ocr as unknown as WorkerLike, gray, { ...DEFAULT_ENGINE, psm: 6, fallbackPsms: [4, 7] })
     return res.text.trim()
   } catch {
     return ''

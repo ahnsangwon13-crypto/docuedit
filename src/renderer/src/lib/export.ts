@@ -71,7 +71,7 @@ async function fontsReady(page: PageItem): Promise<void> {
   await fonts.ready
 }
 
-async function renderPageCanvas(page: PageItem, maxEdge: number): Promise<HTMLCanvasElement> {
+export async function renderPageCanvas(page: PageItem, maxEdge: number): Promise<HTMLCanvasElement> {
   await fontsReady(page)
   const image = await loadImage(page.imageUrl)
   const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight))

@@ -384,7 +384,8 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
     },
     { key: 'sep-1', separator: true },
     { key: 'jpg', label: 'JPG로 저장', onSelect: () => void useStore.getState().exportImages({ format: 'jpeg' }) },
-    { key: 'png', label: 'PNG로 저장', onSelect: () => void useStore.getState().exportImages({ format: 'png' }) }
+    { key: 'png', label: 'PNG로 저장', onSelect: () => void useStore.getState().exportImages({ format: 'png' }) },
+    { key: 'docx', label: 'Word(.docx)로 저장', onSelect: () => void useStore.getState().exportDocx() }
   ]
   if (pages.length > 1) {
     saveItems.push(
@@ -399,7 +400,12 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
         label: '현재 페이지 PNG로',
         onSelect: () => void useStore.getState().exportImages({ format: 'png', selectedOnly: true })
       },
-      { key: 'pdf-page', label: '현재 페이지 PDF로', onSelect: () => void useStore.getState().exportPdf({ selectedOnly: true }) }
+      { key: 'pdf-page', label: '현재 페이지 PDF로', onSelect: () => void useStore.getState().exportPdf({ selectedOnly: true }) },
+      {
+        key: 'docx-page',
+        label: '현재 페이지 Word(.docx)로',
+        onSelect: () => void useStore.getState().exportDocx({ selectedOnly: true })
+      }
     )
   }
   if (documents.length > 1) {

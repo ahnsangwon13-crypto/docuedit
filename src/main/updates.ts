@@ -3,7 +3,13 @@ import { createReadStream, createWriteStream } from 'fs'
 import { open, mkdir, rm, stat } from 'fs/promises'
 import { dirname, join } from 'path'
 import { app, ipcMain, net, shell, type IpcMainInvokeEvent } from 'electron'
-import { currentAppVersion, electronMajor, installBundleArchive, readActiveBundle } from './bundle'
+import {
+  clearPendingBoot,
+  currentAppVersion,
+  electronMajor,
+  installBundleArchive,
+  isStagedBundleReady
+} from './bundle'
 import { isNewerVersion } from './semver'
 import { parseUpdateManifest, type UpdateHistoryEntry, type UpdateOffer } from './updateManifest'
 
@@ -104,7 +110,8 @@ async function downloadBuffer(url: string, onProgress: ProgressFn): Promise<Buff
 
 function stageBundle(offer: UpdateOffer, onProgress?: ProgressFn): Promise<void> {
   if (!offer.bundle) return Promise.reject(new Error('no bundle'))
-  if (readActiveBundle()?.version === offer.version) {
+  if (isStagedBundleReady(offer.version)) {
+    clearPendingBoot()
     onProgress?.(1, 1)
     return Promise.resolve()
   }
@@ -245,6 +252,8 @@ export function registerUpdateIpc(): void {
       try {
         await stageBundle(offer, (received, total) => sendProgress(event, received, total))
         setTimeout(() => {
+          delete process.env.DOCUEDIT_BUNDLE_VERSION
+          delete process.env.DOCUEDIT_BUNDLE_ROOT
           app.releaseSingleInstanceLock()
           app.relaunch()
           app.exit(0)

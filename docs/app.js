@@ -1,8 +1,17 @@
 const FALLBACK_MANIFEST = {
-  version: '3.3.0',
-  url: 'https://github.com/ahnsangwon13-crypto/docuedit/releases/download/v3.3.0/DocuEdit.Setup.3.3.0.exe',
-  sha256: '69495f25e4713715cc0a850fffd3502a0bb899155b7910859eb7e785874c7ed6',
+  version: '3.4.0',
+  url: 'https://github.com/ahnsangwon13-crypto/docuedit/releases/download/v3.4.0/DocuEdit.Setup.3.4.0.exe',
+  sha256: '887ccc511d230eb0b59eee84112013b89cb4dc53f7bcc616e629216cdaeb61cf',
   history: [
+    {
+      version: '3.4.0',
+      date: '2026-12-21',
+      notes: [
+        'Word(.docx·.doc) 문서를 내 PC에서 100% 로컬로 열어 PDF와 동일하게 편집·병합·서명할 수 있습니다.',
+        '편집 중인 문서(전체 또는 현재 페이지)를 Word(.docx)로 내보내는 기능을 추가했습니다(마스킹된 개인정보 자동 제외).',
+        '업데이트 완료 후에도 새 버전 알림이 반복해서 뜨던 문제를 고쳤습니다.'
+      ]
+    },
     {
       version: '3.3.0',
       date: '2026-12-17',
@@ -52,12 +61,12 @@ const TABS = {
     alt: '글자 수정 및 상단 도킹 서식 바 화면'
   },
   merge: {
-    kicker: '02 · 서류 합치기 · 순서바꾸기',
-    title: '흩어진 사진과 PDF를 한 번에 정리합니다.',
-    desc: 'JPG, PNG, PDF를 끌어다 놓으면 하나의 PDF로 바로 합쳐집니다. 순서바꾸기 화면에서 여러 장을 한꺼번에 선택해 순서를 바꾸고, 회전·삭제·선택 페이지 추출까지 처리하세요.',
+    kicker: '02 · 서류 합치기 · Word 호환',
+    title: '흩어진 사진, PDF, Word 문서를 한 번에 정리합니다.',
+    desc: 'JPG, PNG, PDF는 물론 Word(.docx·.doc) 문서까지 끌어다 놓으면 바로 열리고 하나의 PDF로 합쳐집니다. 작업한 문서는 편집 가능한 Word(.docx)로도 내보낼 수 있습니다.',
     points: [
-      'Ctrl·Shift로 여러 장을 묶어 한 번에 드래그 이동',
-      '필요한 페이지만 골라 별도 PDF로 바로 추출',
+      'Word(.docx·.doc) 로컬 열기 및 편집 가능한 Word(.docx) 내보내기',
+      'Ctrl·Shift로 여러 장을 묶어 한 번에 이동·회전·삭제·PDF 추출',
       '이메일·업로드 용량에 맞춰 20MB 이하로 자동 최적화'
     ],
     img: './assets/shot-overview.png',

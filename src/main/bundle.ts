@@ -64,6 +64,24 @@ export function readActiveBundle(): ActiveBundle | null {
   return { version: raw.version, dir: raw.dir, electronMajor: raw.electronMajor }
 }
 
+/** True when `version` is already staged in active.json with matching Electron major and all required files present. */
+export function isStagedBundleReady(version: string): boolean {
+  const active = readActiveBundle()
+  if (!active || active.version !== version) return false
+  if (active.electronMajor !== electronMajor()) return false
+  const bundleDir = join(bundlesRoot(), active.dir)
+  return REQUIRED_FILES.every((rel) => existsSync(join(bundleDir, rel)))
+}
+
+/** Clears the boot crash-guard counter without disabling or pruning bundles (e.g. secondary-instance exit). */
+export function clearPendingBoot(): void {
+  try {
+    rmSync(bootFile(), { force: true })
+  } catch {
+    /* ignore */
+  }
+}
+
 /**
  * Picks a staged bundle for this launch, or returns null to run the built-in app.
  * Automatically disables a bundle that failed to finish loading on 2 consecutive starts.
@@ -72,7 +90,11 @@ export function resolveActiveBundle(): { version: string; dir: string; mainEntry
   const active = readActiveBundle()
   if (!active) return null
   if (active.electronMajor !== electronMajor()) return null
-  if (!isNewerVersion(active.version, app.getVersion())) return null
+  if (!isNewerVersion(active.version, app.getVersion())) {
+    disableActiveBundle()
+    pruneOldBundles()
+    return null
+  }
 
   const bundleDir = join(bundlesRoot(), active.dir)
   for (const rel of REQUIRED_FILES) {
