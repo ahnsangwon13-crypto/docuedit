@@ -3265,6 +3265,32 @@ input:focus-visible,
   box-shadow: 0 0 0 2px var(--accent-fill);
 }
 
+.mode-bar input.mode-color-picker {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.mode-bar input.mode-color-picker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.mode-bar input.mode-color-picker::-webkit-color-swatch {
+  border: 0;
+  border-radius: 50%;
+}
+
+.mode-bar input.mode-color-picker.active {
+  border-color: var(--accent-text);
+  box-shadow: 0 0 0 2px var(--accent-fill);
+}
+
 /* 4.0.0 modal utility classes */
 .scan-enhance-modal {
   width: min(820px, calc(100% - 32px));

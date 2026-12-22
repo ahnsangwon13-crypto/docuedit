@@ -2660,6 +2660,31 @@ export function PageCanvas() {
   const selectedTextOverlay = selectedOverlayId
     ? page.overlays.find((item): item is TextOverlay => item.type === 'text' && item.id === selectedOverlayId)
     : undefined
+  const selectedAnnotOverlay = selectedOverlayId
+    ? page.overlays.find(
+        (item): item is SymbolOverlay | ShapeOverlay =>
+          (item.type === 'symbol' || item.type === 'shape') && item.id === selectedOverlayId
+      )
+    : undefined
+
+  function pickAnnotColor(nextColor: string): void {
+    const store = useStore.getState()
+    store.setAnnotColor(nextColor)
+    if (selectedAnnotOverlay && (selectedAnnotOverlay.type === 'symbol' || selectedAnnotOverlay.kind !== 'highlight')) {
+      store.updateOverlay(page.id, { ...selectedAnnotOverlay, color: nextColor }, `color:${selectedAnnotOverlay.id}`)
+    }
+  }
+
+  function pickHighlightColor(nextColor: string): void {
+    const store = useStore.getState()
+    store.setHighlightColor(nextColor)
+    if (selectedAnnotOverlay && selectedAnnotOverlay.type === 'shape' && selectedAnnotOverlay.kind === 'highlight') {
+      store.updateOverlay(page.id, { ...selectedAnnotOverlay, color: nextColor }, `color:${selectedAnnotOverlay.id}`)
+    }
+  }
+
+  const hexValue = (value: string, fallback: string): string =>
+    /^#[0-9a-f]{6}$/i.test(value) ? value : fallback
 
   const activeStageInner = (
     <div
@@ -3201,13 +3226,22 @@ export function PageCanvas() {
                   <button
                     key={color}
                     type="button"
-                    className={`mode-color-dot${annotColor === color ? ' active' : ''}`}
+                    className={`mode-color-dot${annotColor.toLowerCase() === color ? ' active' : ''}`}
                     style={{ background: color }}
+                    title={`색상 ${color}`}
                     aria-label={color}
-                    aria-pressed={annotColor === color}
-                    onClick={() => useStore.getState().setAnnotColor(color)}
+                    aria-pressed={annotColor.toLowerCase() === color}
+                    onClick={() => pickAnnotColor(color)}
                   />
                 ))}
+                <input
+                  type="color"
+                  className={`mode-color-picker${!(SYMBOL_COLORS as readonly string[]).includes(annotColor.toLowerCase()) ? ' active' : ''}`}
+                  title={`원하는 색상 선택 (${annotColor})`}
+                  aria-label="기호 색상 직접 선택"
+                  value={hexValue(annotColor, '#111827')}
+                  onChange={(event) => pickAnnotColor(event.target.value)}
+                />
               </span>
             </>
           ) : null}
@@ -3217,13 +3251,22 @@ export function PageCanvas() {
                 <button
                   key={color}
                   type="button"
-                  className={`mode-color-dot${highlightColor === color ? ' active' : ''}`}
+                  className={`mode-color-dot${highlightColor.toLowerCase() === color ? ' active' : ''}`}
                   style={{ background: color }}
+                  title={`색상 ${color}`}
                   aria-label={color}
-                  aria-pressed={highlightColor === color}
-                  onClick={() => useStore.getState().setHighlightColor(color)}
+                  aria-pressed={highlightColor.toLowerCase() === color}
+                  onClick={() => pickHighlightColor(color)}
                 />
               ))}
+              <input
+                type="color"
+                className={`mode-color-picker${!(HIGHLIGHT_COLORS as readonly string[]).includes(highlightColor.toLowerCase()) ? ' active' : ''}`}
+                title={`원하는 형광펜 색상 선택 (${highlightColor})`}
+                aria-label="형광펜 색상 직접 선택"
+                value={hexValue(highlightColor, '#fde047')}
+                onChange={(event) => pickHighlightColor(event.target.value)}
+              />
             </span>
           ) : null}
           {tool === 'shape' ? (
@@ -3252,13 +3295,22 @@ export function PageCanvas() {
                   <button
                     key={color}
                     type="button"
-                    className={`mode-color-dot${annotColor === color ? ' active' : ''}`}
+                    className={`mode-color-dot${annotColor.toLowerCase() === color ? ' active' : ''}`}
                     style={{ background: color }}
+                    title={`색상 ${color}`}
                     aria-label={color}
-                    aria-pressed={annotColor === color}
-                    onClick={() => useStore.getState().setAnnotColor(color)}
+                    aria-pressed={annotColor.toLowerCase() === color}
+                    onClick={() => pickAnnotColor(color)}
                   />
                 ))}
+                <input
+                  type="color"
+                  className={`mode-color-picker${!(SHAPE_COLORS as readonly string[]).includes(annotColor.toLowerCase()) ? ' active' : ''}`}
+                  title={`원하는 도형 색상 선택 (${annotColor})`}
+                  aria-label="도형 색상 직접 선택"
+                  value={hexValue(annotColor, '#dc2626')}
+                  onChange={(event) => pickAnnotColor(event.target.value)}
+                />
               </span>
               <span className="mode-bar-group" role="group" aria-label="선 두께">
                 {STROKE_WIDTHS.map((w) => (
@@ -3292,6 +3344,56 @@ export function PageCanvas() {
           ) : null}
           <button type="button" title="선택으로 돌아가기 (Esc)" onClick={() => useStore.getState().setTool('select')}>
             나가기 <kbd>Esc</kbd>
+          </button>
+        </div>
+      ) : selectedAnnotOverlay ? (
+        <div className="mode-bar" role="status">
+          <strong>
+            {selectedAnnotOverlay.type === 'symbol'
+              ? '기호'
+              : selectedAnnotOverlay.kind === 'highlight'
+                ? '형광펜'
+                : '도형'}
+          </strong>
+          <span className="mode-bar-group mode-bar-colors" role="group" aria-label="색상 변경">
+            {(selectedAnnotOverlay.type === 'symbol'
+              ? SYMBOL_COLORS
+              : selectedAnnotOverlay.kind === 'highlight'
+                ? HIGHLIGHT_COLORS
+                : SHAPE_COLORS
+            ).map((color) => (
+              <button
+                key={color}
+                type="button"
+                className={`mode-color-dot${selectedAnnotOverlay.color.toLowerCase() === color ? ' active' : ''}`}
+                style={{ background: color }}
+                title={`색상 ${color}`}
+                aria-label={color}
+                onClick={() =>
+                  selectedAnnotOverlay.type === 'shape' && selectedAnnotOverlay.kind === 'highlight'
+                    ? pickHighlightColor(color)
+                    : pickAnnotColor(color)
+                }
+              />
+            ))}
+            <input
+              type="color"
+              className="mode-color-picker"
+              title={`원하는 색상 선택 (${selectedAnnotOverlay.color})`}
+              aria-label="색상 직접 선택"
+              value={hexValue(selectedAnnotOverlay.color, '#111827')}
+              onChange={(event) =>
+                selectedAnnotOverlay.type === 'shape' && selectedAnnotOverlay.kind === 'highlight'
+                  ? pickHighlightColor(event.target.value)
+                  : pickAnnotColor(event.target.value)
+              }
+            />
+          </span>
+          <button
+            type="button"
+            onClick={() => useStore.getState().removeOverlay(page.id, selectedAnnotOverlay.id)}
+          >
+            삭제
           </button>
         </div>
       ) : null}
