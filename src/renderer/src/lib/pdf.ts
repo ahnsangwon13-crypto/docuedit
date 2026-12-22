@@ -10,7 +10,7 @@ import {
   PDFRef,
   type PDFObject
 } from 'pdf-lib'
-import type { OcrWord } from '../types'
+import type { OcrWord, PdfOutlineItem } from '../types'
 import { canvasToJpegUrl, canvasToPngUrl } from './images'
 import { joinWords, sameLine, sortReadingOrder } from './ocrSelect'
 import { askPdfPassword, clearPasswordPrompt } from './passwordPrompt'
@@ -300,6 +300,7 @@ interface PageInspection {
 
 interface PdfInspection {
   encrypted: boolean
+  hasOutlines: boolean
   pages: PageInspection[]
 }
 
@@ -311,6 +312,7 @@ async function inspectPdfPages(data: Uint8Array): Promise<PdfInspection | null> 
   try {
     const doc = await PDFDocument.load(data, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false })
     const encrypted = doc.isEncrypted
+    const hasOutlines = doc.catalog.has(PDFName.of('Outlines'))
     const pages = doc.getPages().map((page): PageInspection => {
       const box = page.getCropBox()
       const pageW = Math.abs(box.width)
@@ -386,9 +388,75 @@ async function inspectPdfPages(data: Uint8Array): Promise<PdfInspection | null> 
 
       return { pointsW: pageW, pointsH: pageH, scanDpi: best, directJpeg }
     })
-    return { encrypted, pages }
+    return { encrypted, hasOutlines, pages }
   } catch {
     return null
+  }
+}
+
+interface RawOutlineNode {
+  title?: string
+  dest?: string | unknown[] | null
+  items?: RawOutlineNode[]
+}
+
+type OutlineReadablePdf = {
+  numPages: number
+  getOutline: () => Promise<RawOutlineNode[] | null>
+  getDestination: (id: string) => Promise<unknown[] | null>
+  getPageIndex: (ref: unknown) => Promise<number>
+}
+
+async function resolveOutlinePageNumber(
+  pdf: OutlineReadablePdf,
+  dest: string | unknown[] | null | undefined
+): Promise<number | null> {
+  if (!dest) return null
+  try {
+    const resolved = typeof dest === 'string' ? await pdf.getDestination(dest) : Array.isArray(dest) ? dest : null
+    if (!Array.isArray(resolved) || resolved.length === 0) return null
+    const ref = resolved[0]
+    let pageIndex = -1
+    if (typeof ref === 'number') {
+      pageIndex = ref
+    } else if (ref && typeof ref === 'object') {
+      pageIndex = await pdf.getPageIndex(ref)
+    }
+    const pageNumber = pageIndex + 1
+    return Number.isInteger(pageNumber) && pageNumber >= 1 && pageNumber <= pdf.numPages ? pageNumber : null
+  } catch {
+    return null
+  }
+}
+
+async function mapOutlineNodes(
+  pdf: OutlineReadablePdf,
+  nodes: RawOutlineNode[] | null | undefined,
+  depth = 0
+): Promise<PdfOutlineItem[]> {
+  if (!nodes?.length || depth > 12) return []
+  const out: PdfOutlineItem[] = []
+  for (const node of nodes) {
+    const children = node.items?.length ? await mapOutlineNodes(pdf, node.items, depth + 1) : []
+    const resolvedPage = await resolveOutlinePageNumber(pdf, node.dest)
+    const pageNumber = resolvedPage ?? (children.length > 0 ? children[0].pageNumber : null)
+    if (pageNumber === null) continue
+    const title = (node.title ?? '').replace(/\s+/g, ' ').trim() || `페이지 ${pageNumber}`
+    out.push({
+      title,
+      pageNumber,
+      ...(children.length > 0 ? { children } : {})
+    })
+  }
+  return out
+}
+
+async function extractPdfOutline(pdf: OutlineReadablePdf): Promise<PdfOutlineItem[]> {
+  try {
+    const raw = await pdf.getOutline()
+    return await mapOutlineNodes(pdf, raw)
+  } catch {
+    return []
   }
 }
 
@@ -396,7 +464,8 @@ export async function pdfFileToPages(
   file: File,
   onPage?: (current: number, total: number) => void,
   onImage?: (image: PdfPageImage) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onOutline?: (outline: PdfOutlineItem[]) => void
 ): Promise<PdfPageImage[]> {
   const data = new Uint8Array(await file.arrayBuffer())
   if (data.byteLength < 5) {
@@ -413,8 +482,15 @@ export async function pdfFileToPages(
 
   // Fast path: every page is a pure full-page JPEG scan (e.g. 정부24 등본 or office scanner PDF).
   // Extracting the raw JPEG bytes skips pdf.js decoding and canvas re-encoding (~10-20ms per page).
-  if (inspection && !inspection.encrypted && inspection.pages.length > 0 && inspection.pages.every((p) => p.directJpeg)) {
+  if (
+    inspection &&
+    !inspection.encrypted &&
+    !inspection.hasOutlines &&
+    inspection.pages.length > 0 &&
+    inspection.pages.every((p) => p.directJpeg)
+  ) {
     try {
+      onOutline?.([])
       const pages: PdfPageImage[] = []
       const total = inspection.pages.length
       for (let i = 0; i < total; i += 1) {
@@ -463,6 +539,11 @@ export async function pdfFileToPages(
   try {
     pdf = await loadingTask.promise
     clearPasswordPrompt()
+
+    if (onOutline) {
+      const outline = await extractPdfOutline(pdf as unknown as OutlineReadablePdf)
+      onOutline(outline)
+    }
 
     const pages: PdfPageImage[] = []
 
@@ -528,4 +609,17 @@ export async function pdfFileToPages(
   } finally {
     opened()
   }
+}
+
+export async function pdfFileToDocument(
+  file: File,
+  onPage?: (current: number, total: number) => void,
+  onImage?: (image: PdfPageImage) => void,
+  signal?: AbortSignal
+): Promise<{ pages: PdfPageImage[]; outline: PdfOutlineItem[] }> {
+  let outline: PdfOutlineItem[] = []
+  const pages = await pdfFileToPages(file, onPage, onImage, signal, (items) => {
+    outline = items
+  })
+  return { pages, outline }
 }

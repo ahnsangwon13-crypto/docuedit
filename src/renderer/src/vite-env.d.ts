@@ -110,9 +110,15 @@ interface Window {
     onUpdateProgress?: (callback: (progress: UpdateProgress) => void) => () => void
     recognizeWindows?: (png: ArrayBuffer) => Promise<WinOcrResult | null>
     wordToPdf: (data: ArrayBuffer, fileName: string) => Promise<ArrayBuffer>
+    officeToPdf?: (data: ArrayBuffer, fileName: string) => Promise<ArrayBuffer>
+    encryptPdf?: (data: ArrayBuffer, userPassword: string) => Promise<ArrayBuffer>
     tessBaseUrl?: string
     listFonts?: () => Promise<{ en: string; ko: string }[]>
     savePdf: (data: ArrayBuffer, defaultName?: string, overwritePath?: string, title?: string) => Promise<SaveResult>
+    savePdfFiles?: (
+      files: { name: string; data: ArrayBuffer }[],
+      defaultDirName?: string
+    ) => Promise<{ saved: boolean; path?: string; count?: number }>
     saveDocx: (data: ArrayBuffer, defaultName?: string) => Promise<SaveResult>
     saveImages: (files: { name: string; data: ArrayBuffer }[], defaultName?: string) => Promise<SaveResult>
     listPrinters?: () => Promise<PrinterInfo[]>

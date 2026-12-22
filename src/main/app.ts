@@ -10,6 +10,8 @@ import { registerPrintIpc } from './print'
 import { clearRecovery, registerRecoveryIpc } from './recovery'
 import { isInstallingUpdate, registerUpdateIpc } from './updates'
 import { recognizeWithWindows, warmupWindowsOcr } from './winOcr'
+import { convertOfficeToPdf, MAX_OFFICE_INPUT_BYTES } from './office'
+import { encryptPdfBuffer, MAX_ENCRYPT_PDF_BYTES, MAX_PASSWORD_LENGTH } from './pdfCrypto'
 import { convertWordToPdf, MAX_WORD_INPUT_BYTES } from './word'
 
 try {
@@ -33,6 +35,12 @@ const MIME: Record<string, string> = {
   '.pdf': 'application/pdf',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.doc': 'application/msword',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.xls': 'application/vnd.ms-excel',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.hwpx': 'application/hwp+zip',
+  '.hwp': 'application/x-hwp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png'
@@ -50,6 +58,38 @@ const STALE_PASTE_MAX_AGE_MS = 60 * 60 * 1000
 const allowedReadPaths = new Set<string>()
 const allowedSavePaths = new Set<string>()
 const MAX_SAVE_PDF_BYTES = 100 * 1024 * 1024
+const MAX_SAVE_PDF_FILES_BYTES = 200 * 1024 * 1024
+const MAX_SAVE_PDF_FILES_COUNT = 500
+
+function toUint8Array(data: unknown, errorMessage: string): Uint8Array {
+  if (data instanceof Uint8Array) return data
+  if (data instanceof ArrayBuffer) return new Uint8Array(data)
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  if (Array.isArray(data)) return Uint8Array.from(data as number[])
+  throw new Error(errorMessage)
+}
+
+function sanitizePdfFileName(rawName: unknown, index: number, usedLower: Set<string>): string {
+  const input = typeof rawName === 'string' ? rawName.trim() : ''
+  const base = basename(input.replace(/\\/g, '/'))
+  const cleaned = base
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/[. ]+$/g, '')
+    .trim()
+  let stem = cleaned.replace(/\.pdf$/i, '').trim()
+  if (!stem || stem === '.' || stem === '..') {
+    stem = `분할-${index + 1}`
+  }
+  if (stem.length > 180) stem = stem.slice(0, 180).trim()
+
+  let candidate = `${stem}.pdf`
+  let suffix = 2
+  while (usedLower.has(candidate.toLowerCase())) {
+    candidate = `${stem} (${suffix++}).pdf`
+  }
+  usedLower.add(candidate.toLowerCase())
+  return candidate
+}
 
 function normalizePathKey(filePath: string): string {
   return resolvePath(filePath).toLowerCase()
@@ -500,12 +540,7 @@ if (!gotLock) {
     })
 
     ipcMain.handle('word:toPdf', async (_event, data: unknown, fileName?: unknown) => {
-      let bytes: Uint8Array
-      if (data instanceof Uint8Array) bytes = data
-      else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data)
-      else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-      else if (Array.isArray(data)) bytes = Uint8Array.from(data as number[])
-      else throw new Error('Word 데이터를 읽지 못했습니다.')
+      const bytes = toUint8Array(data, 'Word 데이터를 읽지 못했습니다.')
       if (bytes.byteLength === 0 || bytes.byteLength > MAX_WORD_INPUT_BYTES) {
         throw new Error('Word 파일은 최대 50MB까지 열 수 있습니다.')
       }
@@ -514,14 +549,48 @@ if (!gotLock) {
       return new Uint8Array(pdfBuffer)
     })
 
+    ipcMain.handle('office:toPdf', async (_event, data: unknown, fileName?: unknown) => {
+      const bytes = toUint8Array(data, '문서 데이터를 읽지 못했습니다.')
+      if (bytes.byteLength === 0 || bytes.byteLength > MAX_OFFICE_INPUT_BYTES) {
+        throw new Error('문서 파일은 최대 50MB까지 열 수 있습니다.')
+      }
+      const safeName = typeof fileName === 'string' && fileName.trim() ? fileName.trim() : ''
+      if (!safeName) {
+        throw new Error('문서 파일 이름이 올바르지 않습니다.')
+      }
+      const pdfBuffer = await convertOfficeToPdf(bytes, safeName)
+      return new Uint8Array(pdfBuffer)
+    })
+
+    ipcMain.handle('pdf:encrypt', async (_event, data: unknown, userPassword?: unknown) => {
+      const bytes = toUint8Array(data, 'PDF 데이터를 읽지 못했습니다.')
+      if (bytes.byteLength === 0 || bytes.byteLength > MAX_ENCRYPT_PDF_BYTES) {
+        throw new Error('PDF 파일은 최대 100MB까지 암호화할 수 있습니다.')
+      }
+      if (
+        typeof userPassword !== 'string' ||
+        userPassword.length === 0 ||
+        userPassword.length > MAX_PASSWORD_LENGTH
+      ) {
+        throw new Error('PDF 비밀번호는 1~128자로 입력해 주세요.')
+      }
+      return encryptPdfBuffer(bytes, userPassword)
+    })
+
     ipcMain.handle('dialog:openFiles', async () => {
       const result = await dialog.showOpenDialog({
         title: '서류 열기',
         properties: ['openFile', 'multiSelections'],
         filters: [
-          { name: '서류', extensions: ['pdf', 'docx', 'doc', 'jpg', 'jpeg', 'png'] },
+          {
+            name: '서류',
+            extensions: ['pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'hwpx', 'hwp', 'jpg', 'jpeg', 'png']
+          },
           { name: 'PDF', extensions: ['pdf'] },
           { name: 'Word 문서', extensions: ['docx', 'doc'] },
+          { name: 'Excel 문서', extensions: ['xlsx', 'xls'] },
+          { name: 'PowerPoint 문서', extensions: ['pptx', 'ppt'] },
+          { name: '한글 문서', extensions: ['hwpx', 'hwp'] },
           { name: '이미지', extensions: ['jpg', 'jpeg', 'png'] }
         ]
       })
@@ -598,6 +667,60 @@ if (!gotLock) {
         await writeFile(filePath, buf)
         allowSavePath(filePath)
         return { saved: true, path: filePath }
+      }
+    )
+
+    ipcMain.handle(
+      'dialog:savePdfFiles',
+      async (_event, files: unknown, _defaultDirName?: unknown) => {
+        if (!Array.isArray(files) || files.length === 0 || files.length > MAX_SAVE_PDF_FILES_COUNT) {
+          throw new Error('저장할 PDF 목록이 올바르지 않습니다.')
+        }
+
+        let totalBytes = 0
+        const prepared: Array<{ rawName: unknown; bytes: Uint8Array }> = []
+        for (const item of files) {
+          if (!item || typeof item !== 'object') {
+            throw new Error('유효하지 않은 PDF 항목입니다.')
+          }
+          const raw = item as { name?: unknown; data?: unknown }
+          const bytes = toUint8Array(raw.data, '유효하지 않은 PDF 데이터입니다.')
+          if (bytes.byteLength === 0) {
+            throw new Error('비어 있는 PDF 파일은 저장할 수 없습니다.')
+          }
+          totalBytes += bytes.byteLength
+          if (totalBytes > MAX_SAVE_PDF_FILES_BYTES) {
+            throw new Error('분할 PDF 전체 크기는 최대 200MB까지 저장할 수 있습니다.')
+          }
+          prepared.push({ rawName: raw.name, bytes })
+        }
+
+        const result = await dialog.showOpenDialog({
+          title: '분할 PDF 저장 폴더 선택',
+          properties: ['openDirectory', 'createDirectory']
+        })
+        if (result.canceled || result.filePaths.length === 0) {
+          return { saved: false }
+        }
+
+        const chosenDir = resolvePath(result.filePaths[0])
+        const dirKey = process.platform === 'win32' ? chosenDir.toLowerCase() : chosenDir
+        const dirPrefix = dirKey.endsWith(sep) ? dirKey : `${dirKey}${sep}`
+        const usedLower = new Set<string>()
+
+        for (let i = 0; i < prepared.length; i += 1) {
+          const safeName = sanitizePdfFileName(prepared[i].rawName, i, usedLower)
+          const destPath = resolvePath(chosenDir, safeName)
+          const destKey = process.platform === 'win32' ? destPath.toLowerCase() : destPath
+          if (!destKey.startsWith(dirPrefix)) {
+            throw new Error('허용되지 않은 저장 경로입니다.')
+          }
+          const { bytes } = prepared[i]
+          await writeFile(destPath, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+          allowSavePath(destPath)
+        }
+
+        return { saved: true, path: chosenDir, count: prepared.length }
       }
     )
 

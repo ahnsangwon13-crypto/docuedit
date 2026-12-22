@@ -1,9 +1,11 @@
 import { useAppInfo } from '../lib/appInfo'
 import { openedToFiles } from '../lib/files'
+import { useT } from '../lib/i18n'
 import { useStore } from '../store'
 
 export function DropZone() {
   const appInfo = useAppInfo()
+  const t = useT()
 
   async function openFiles(): Promise<void> {
     const files = openedToFiles(await window.api.openFiles())
@@ -12,9 +14,9 @@ export function DropZone() {
 
   return (
     <div className="empty">
-      <h1>파일을 여기에 놓으세요</h1>
+      <h1>{t('drop.title')}</h1>
       <button type="button" onClick={() => void openFiles()}>
-        서류 열기
+        {t('drop.openBtn')}
       </button>
       {appInfo ? <span className="empty-version">v{appInfo.version}</span> : null}
     </div>

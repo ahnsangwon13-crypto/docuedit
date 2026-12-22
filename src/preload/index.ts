@@ -124,10 +124,32 @@ contextBridge.exposeInMainWorld('api', {
     const result = await ipcRenderer.invoke('word:toPdf', bytes, fileName)
     return toArrayBuffer(result)
   },
+  officeToPdf: async (data: ArrayBuffer, fileName: string) => {
+    const bytes = new Uint8Array(data.byteLength)
+    bytes.set(new Uint8Array(data))
+    const result = await ipcRenderer.invoke('office:toPdf', bytes, fileName)
+    return toArrayBuffer(result)
+  },
+  encryptPdf: async (data: ArrayBuffer, userPassword: string) => {
+    const bytes = new Uint8Array(data.byteLength)
+    bytes.set(new Uint8Array(data))
+    const result = await ipcRenderer.invoke('pdf:encrypt', bytes, userPassword)
+    return toArrayBuffer(result)
+  },
   tessBaseUrl: tessBaseUrl(),
   listFonts: () => ipcRenderer.invoke('fonts:list') as Promise<{ en: string; ko: string }[]>,
   savePdf: (data: ArrayBuffer, defaultName?: string, overwritePath?: string, title?: string) =>
     ipcRenderer.invoke('dialog:savePdf', Array.from(new Uint8Array(data)), defaultName, overwritePath, title),
+  savePdfFiles: (files: { name: string; data: ArrayBuffer }[], defaultDirName?: string) =>
+    ipcRenderer.invoke(
+      'dialog:savePdfFiles',
+      files.map((file) => {
+        const bytes = new Uint8Array(file.data.byteLength)
+        bytes.set(new Uint8Array(file.data))
+        return { name: file.name, data: bytes }
+      }),
+      defaultDirName
+    ) as Promise<{ saved: boolean; path?: string; count?: number }>,
   saveDocx: (data: ArrayBuffer, defaultName?: string) =>
     ipcRenderer.invoke('dialog:saveDocx', new Uint8Array(data), defaultName),
   saveImages: (files: { name: string; data: ArrayBuffer }[], defaultName?: string) =>

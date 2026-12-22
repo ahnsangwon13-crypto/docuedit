@@ -273,3 +273,118 @@ export const IconPen = ({ size = 18 }: { size?: number }) => (
     <path d="M13 7l4 4" />
   </Icon>
 )
+
+export const IconHighlighter = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M9 11l-5 5v3h3l5-5" />
+    <path d="M14 4l6 6-8 8-6-6 8-8z" />
+    <path d="M4 20h16" />
+  </Icon>
+)
+
+export const IconShapes = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="3.5" y="11" width="9.5" height="9.5" rx="1.5" />
+    <path d="M14 4.5h6v6" />
+    <path d="M20 4.5l-7 7" />
+  </Icon>
+)
+
+export const IconCheckCircle = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M8.5 12.3l2.4 2.4 4.8-5.2" />
+  </Icon>
+)
+
+export const IconWatermark = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="4" y="3.5" width="16" height="17" rx="2" />
+    <path d="M8 15.5l8-7" />
+    <path d="M8.5 9.5h3" />
+    <path d="M12.5 14.5h3" />
+  </Icon>
+)
+
+export const IconHash = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M5 9h14" />
+    <path d="M5 15h14" />
+    <path d="M10 4.5L8.5 19.5" />
+    <path d="M15.5 4.5L14 19.5" />
+  </Icon>
+)
+
+export const IconSparkles = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6z" />
+    <path d="M18 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
+  </Icon>
+)
+
+export const IconScan = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M4.5 8.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3" />
+    <path d="M15 4h3a1.5 1.5 0 0 1 1.5 1.5v3" />
+    <path d="M4.5 15.5v3A1.5 1.5 0 0 0 6 20h3" />
+    <path d="M15 20h3a1.5 1.5 0 0 0 1.5-1.5v-3" />
+    <path d="M4.5 12h15" />
+  </Icon>
+)
+
+export const IconSun = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 3v2.2" />
+    <path d="M12 18.8V21" />
+    <path d="M5.6 5.6l1.6 1.6" />
+    <path d="M16.8 16.8l1.6 1.6" />
+    <path d="M3 12h2.2" />
+    <path d="M18.8 12H21" />
+    <path d="M5.6 18.4l1.6-1.6" />
+    <path d="M16.8 7.2l1.6-1.6" />
+  </Icon>
+)
+
+export const IconMoon = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M19.5 14.5A7.5 7.5 0 1 1 9.5 4.5a6 6 0 0 0 10 10z" />
+  </Icon>
+)
+
+export const IconGlobe = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.5 12h17" />
+    <path d="M12 3.5a12.5 12.5 0 0 1 0 17" />
+    <path d="M12 3.5a12.5 12.5 0 0 0 0 17" />
+  </Icon>
+)
+
+export const IconScroll = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="6" y="3.5" width="12" height="7" rx="1.4" />
+    <rect x="6" y="13.5" width="12" height="7" rx="1.4" />
+  </Icon>
+)
+
+export const IconBookmark = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-4-6.5 4V5.5a1 1 0 0 1 1-1z" />
+  </Icon>
+)
+
+export const IconLock = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+    <path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" />
+  </Icon>
+)
+
+export const IconSplit = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="3.5" y="4.5" width="6.5" height="15" rx="1.4" />
+    <rect x="14" y="4.5" width="6.5" height="15" rx="1.4" />
+    <path d="M12 3.5v17" strokeDasharray="2 2.5" />
+  </Icon>
+)

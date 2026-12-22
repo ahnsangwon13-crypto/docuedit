@@ -1,11 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useT } from '../lib/i18n'
+import { setLang, setTheme, setViewMode, useLang, useTheme, useViewMode } from '../lib/prefs'
 import {
   appendDocuments,
   enterCrop,
+  enterHighlight,
   enterMask,
   enterRedact,
   enterRegionOcr,
   enterSelect,
+  enterShape,
+  enterSymbol,
   enterText,
   openDocuments,
   pickAndInsertImages
@@ -13,15 +18,21 @@ import {
 import { useStore } from '../store'
 import appIcon from '../assets/icon-small.svg'
 import {
+  IconCheckCircle,
   IconChevronDown,
   IconCopyText,
   IconCrop,
   IconEdit,
   IconFit,
+  IconGlobe,
+  IconHash,
   IconHelp,
+  IconHighlighter,
   IconImage,
+  IconLock,
   IconMask,
   IconMinus,
+  IconMoon,
   IconMore,
   IconOpen,
   IconPlus,
@@ -31,12 +42,18 @@ import {
   IconReorder,
   IconRotateLeft,
   IconRotateRight,
+  IconScan,
+  IconScroll,
   IconSearch,
   IconSelect,
+  IconShapes,
   IconSign,
+  IconSplit,
+  IconSun,
   IconText,
   IconTrash,
-  IconUndo
+  IconUndo,
+  IconWatermark
 } from './icons'
 import { ToolbarMenu, type MenuEntry } from './ToolbarMenu'
 import { Wordmark } from './Wordmark'
@@ -46,6 +63,11 @@ interface ToolbarProps {
   onAbout: () => void
   onShortcuts: () => void
   onPrint: (selectedOnly?: boolean) => void
+  onWatermark: () => void
+  onPageNumbers: () => void
+  onScanEnhance: () => void
+  onPdfSaveOptions: () => void
+  onPdfSplit: () => void
   overview: boolean
   onToggleOverview: () => void
 }
@@ -90,7 +112,23 @@ function TbButton({ icon, label, title, onClick, disabled, active, danger, class
   )
 }
 
-export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onToggleOverview }: ToolbarProps) {
+export function Toolbar({
+  onSign,
+  onAbout,
+  onShortcuts,
+  onPrint,
+  onWatermark,
+  onPageNumbers,
+  onScanEnhance,
+  onPdfSaveOptions,
+  onPdfSplit,
+  overview,
+  onToggleOverview
+}: ToolbarProps) {
+  const t = useT()
+  const theme = useTheme()
+  const lang = useLang()
+  const viewMode = useViewMode()
   const pages = useStore((s) => s.pages)
   const documents = useStore((s) => s.documents)
   const selectedId = useStore((s) => s.selectedId)
@@ -105,8 +143,9 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
   const measureRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLButtonElement>(null)
   const saveMenuRef = useRef<HTMLButtonElement>(null)
+  const annotateRef = useRef<HTMLButtonElement>(null)
   const [collapsed, setCollapsed] = useState<CollapsibleGroup[]>([])
-  const [openMenu, setOpenMenu] = useState<'more' | 'save' | null>(null)
+  const [openMenu, setOpenMenu] = useState<'more' | 'save' | 'annotate' | null>(null)
 
   useLayoutEffect(() => {
     const header = headerRef.current
@@ -134,7 +173,7 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
     update()
     void document.fonts?.ready.then(update)
     return () => observer.disconnect()
-  }, [])
+  }, [lang])
 
   const rotate = (direction: 'left' | 'right'): void => {
     if (selected) void useStore.getState().rotatePage(selected.id, direction)
@@ -143,7 +182,9 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
     if (selected) useStore.getState().deletePage(selected.id)
   }
 
-  function renderGroups(hidden: CollapsibleGroup[]): ReactNode {
+  const annotateActive = tool === 'symbol' || tool === 'highlight' || tool === 'shape'
+
+  function renderGroups(hidden: CollapsibleGroup[], measure: boolean): ReactNode {
     const show = (key: CollapsibleGroup): boolean => !hidden.includes(key)
     return (
       <>
@@ -151,21 +192,28 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
           <button
             type="button"
             className="brand"
-            title="DocuEdit 정보"
-            aria-label="DocuEdit 정보"
+            title={t('more.about')}
+            aria-label={t('more.about')}
             aria-haspopup="dialog"
             onClick={onAbout}
+            tabIndex={measure ? -1 : undefined}
           >
             <img src={appIcon} alt="" width="22" height="22" draggable={false} />
             <Wordmark />
           </button>
-          <TbButton icon={<IconOpen />} label="열기" title="열기 (O)" onClick={() => void openDocuments()} disabled={busy} />
+          <TbButton
+            icon={<IconOpen />}
+            label={t('toolbar.open')}
+            title={`${t('toolbar.open')} (O)`}
+            onClick={() => void openDocuments()}
+            disabled={busy}
+          />
         </div>
-        <div className="toolbar-group" role="group" aria-label="넣기">
+        <div className="toolbar-group" role="group" aria-label={t('toolbar.textShort')}>
           <TbButton
             icon={<IconText />}
-            label="텍스트"
-            title="텍스트 (T) · 드래그해서 글상자 만들기"
+            label={t('toolbar.textShort')}
+            title={`${t('toolbar.text')} (T)`}
             active={tool === 'text'}
             pressed={tool === 'text'}
             onClick={enterText}
@@ -173,26 +221,47 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
           />
           <TbButton
             icon={<IconImage />}
-            label="이미지"
-            title="이미지 넣기 (I)"
+            label={t('toolbar.imageShort')}
+            title={`${t('toolbar.image')} (I)`}
             onClick={() => void pickAndInsertImages()}
             disabled={busy}
           />
           <TbButton
             icon={<IconSign />}
-            label="서명"
-            title="서명 (G)"
+            label={t('toolbar.signShort')}
+            title={`${t('toolbar.sign')} (G)`}
             active={tool === 'sign'}
             pressed={tool === 'sign'}
             onClick={onSign}
             disabled={noPages}
           />
+          <button
+            ref={measure ? undefined : annotateRef}
+            type="button"
+            className={`tb-btn with-label${annotateActive ? ' active' : ''}${openMenu === 'annotate' && !measure ? ' open' : ''}`}
+            title={t('toolbar.annotateTitle')}
+            aria-haspopup="menu"
+            aria-expanded={!measure && openMenu === 'annotate'}
+            disabled={noPages}
+            onClick={() => setOpenMenu((open) => (open === 'annotate' ? null : 'annotate'))}
+            tabIndex={measure ? -1 : undefined}
+          >
+            {tool === 'symbol' ? (
+              <IconCheckCircle />
+            ) : tool === 'shape' ? (
+              <IconShapes />
+            ) : (
+              <IconHighlighter />
+            )}
+            <span className="tb-label">{t('toolbar.annotate')}</span>
+            <IconChevronDown size={13} />
+          </button>
         </div>
-        <div className="toolbar-group" role="group" aria-label="고치기">
+        <div className="toolbar-group" role="group" aria-label={t('toolbar.edit')}>
           <TbButton
             icon={<IconSelect />}
-            label="선택"
-            title="선택 (V)"
+            label={t('toolbar.select')}
+            title={`${t('toolbar.select')} (V)`}
             active={tool === 'select'}
             pressed={tool === 'select'}
             onClick={enterSelect}
@@ -200,8 +269,8 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
           />
           <TbButton
             icon={<IconEdit />}
-            label="수정하기"
-            title="수정하기 (E) · 인식된 글자를 지우거나 고칩니다"
+            label={t('toolbar.edit')}
+            title={`${t('toolbar.edit')} (E)`}
             active={tool === 'redact'}
             pressed={tool === 'redact'}
             onClick={enterRedact}
@@ -209,8 +278,8 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
           />
           <TbButton
             icon={<IconMask />}
-            label="가리기"
-            title="가리기 (M) · 개인정보 마스킹 및 주민번호 자동 가리기"
+            label={t('toolbar.mask')}
+            title={`${t('toolbar.mask')} (M)`}
             active={tool === 'mask'}
             pressed={tool === 'mask'}
             onClick={enterMask}
@@ -218,13 +287,13 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
           />
           <TbButton
             icon={<IconUndo />}
-            title="되돌리기 (Z, Ctrl+Z)"
+            title={`${t('toolbar.undo')} (Z, Ctrl+Z)`}
             onClick={() => useStore.getState().undo()}
             disabled={busy || !canUndo}
           />
           <TbButton
             icon={<IconRedo />}
-            title="다시 실행 (Ctrl+Y, Ctrl+Shift+Z)"
+            title={`${t('toolbar.redo')} (Ctrl+Y, Ctrl+Shift+Z)`}
             onClick={() => useStore.getState().redo()}
             disabled={busy || !canRedo}
           />
@@ -232,8 +301,8 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
             <span className="tb-subgroup" data-group="find">
               <TbButton
                 icon={<IconSearch />}
-                label="찾기"
-                title="찾기 · 모두 바꾸기 (F, Ctrl+F)"
+                label={t('toolbar.search')}
+                title={`${t('toolbar.search')} (F, Ctrl+F)`}
                 onClick={() => useStore.getState().openSearch()}
                 disabled={noPages}
               />
@@ -241,46 +310,52 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
           ) : null}
         </div>
         {show('page') ? (
-          <div className="toolbar-group" role="group" aria-label="페이지" data-group="page">
-            <TbButton icon={<IconRotateLeft />} title="페이지 왼쪽으로 회전" onClick={() => rotate('left')} disabled={busy || !selected} />
-            <TbButton icon={<IconRotateRight />} title="페이지 오른쪽으로 회전" onClick={() => rotate('right')} disabled={busy || !selected} />
+          <div className="toolbar-group" role="group" aria-label={t('sidebar.pages')} data-group="page">
+            <TbButton icon={<IconRotateLeft />} title={t('toolbar.rotateLeft')} onClick={() => rotate('left')} disabled={busy || !selected} />
+            <TbButton icon={<IconRotateRight />} title={t('toolbar.rotateRight')} onClick={() => rotate('right')} disabled={busy || !selected} />
             <TbButton
               icon={<IconReorder />}
-              label="순서바꾸기"
-              title="페이지를 모두 보고 순서를 바꾸거나 여러 장을 한 번에 회전·삭제·PDF 추출합니다."
+              label={t('toolbar.reorder')}
+              title={t('toolbar.overview')}
               active={overview}
               pressed={overview}
               onClick={onToggleOverview}
               disabled={noPages}
             />
             <span className="tb-divider" aria-hidden="true" />
-            <TbButton icon={<IconTrash />} title="페이지 삭제" danger onClick={deletePage} disabled={busy || !selected} />
+            <TbButton icon={<IconTrash />} title={t('toolbar.deletePage')} danger onClick={deletePage} disabled={busy || !selected} />
           </div>
         ) : null}
         {show('view') ? (
-          <div className="toolbar-group" role="group" aria-label="보기" data-group="view">
+          <div className="toolbar-group" role="group" aria-label={t('mode.view')} data-group="view">
             <TbButton
               icon={<IconMinus />}
-              title="축소 (Ctrl+-)"
+              title={`${t('toolbar.zoomOut')} (Ctrl+-)`}
               onClick={() => useStore.getState().zoomOut()}
               disabled={noPages || zoom <= 0.25}
             />
             <button
               type="button"
               className="tb-btn zoom-value"
-              title="원래 크기로 (Ctrl+0)"
+              title={`${t('toolbar.fitPage')} (Ctrl+0)`}
               onClick={() => useStore.getState().resetZoom()}
               disabled={noPages}
+              tabIndex={measure ? -1 : undefined}
             >
               {Math.round(zoom * 100)}%
             </button>
             <TbButton
               icon={<IconPlus />}
-              title="확대 (Ctrl++)"
+              title={`${t('toolbar.zoomIn')} (Ctrl++)`}
               onClick={() => useStore.getState().zoomIn()}
               disabled={noPages || zoom >= 4}
             />
-            <TbButton icon={<IconFit />} title="창에 맞춤 (Ctrl+0)" onClick={() => useStore.getState().resetZoom()} disabled={noPages} />
+            <TbButton
+              icon={<IconFit />}
+              title={`${t('toolbar.fitPage')} (Ctrl+0)`}
+              onClick={() => useStore.getState().resetZoom()}
+              disabled={noPages}
+            />
           </div>
         ) : null}
       </>
@@ -296,8 +371,8 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
           ref={measure ? undefined : moreRef}
           type="button"
           className={`tb-btn icon-only more-btn${openMenu === 'more' && !measure ? ' open' : ''}${secondaryToolActive ? ' active has-dot' : ''}`}
-          title="더보기 · 추가 도구"
-          aria-label="더보기"
+          title={t('toolbar.more')}
+          aria-label={t('toolbar.more')}
           aria-haspopup="menu"
           aria-expanded={!measure && openMenu === 'more'}
           onClick={() => setOpenMenu((open) => (open === 'more' ? null : 'more'))}
@@ -308,31 +383,31 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
         <button
           type="button"
           className="tb-btn with-label"
-          title="인쇄 (Ctrl+P)"
+          title={`${t('toolbar.print')} (Ctrl+P)`}
           onClick={() => onPrint(false)}
           disabled={noPages}
           tabIndex={measure ? -1 : undefined}
         >
           <IconPrint />
-          <span className="tb-label">인쇄</span>
+          <span className="tb-label">{t('toolbar.print')}</span>
         </button>
         <div className="split-btn">
           <button
             type="button"
             className="tb-btn with-label primary split-main"
-            title="저장 (Ctrl+S) · 경로가 있으면 그 파일을 덮어씁니다"
+            title={`${t('toolbar.save')} (Ctrl+S)`}
             onClick={() => void useStore.getState().saveDocument()}
             disabled={noPages}
             tabIndex={measure ? -1 : undefined}
           >
-            <span className="tb-label">저장</span>
+            <span className="tb-label">{t('toolbar.save')}</span>
           </button>
           <button
             ref={measure ? undefined : saveMenuRef}
             type="button"
             className={`tb-btn primary split-caret${openMenu === 'save' && !measure ? ' open' : ''}`}
-            title="다른 저장 방법"
-            aria-label="다른 저장 방법"
+            title={t('toolbar.saveMethods')}
+            aria-label={t('toolbar.saveMethods')}
             aria-haspopup="menu"
             aria-expanded={!measure && openMenu === 'save'}
             onClick={() => setOpenMenu((open) => (open === 'save' ? null : 'save'))}
@@ -346,10 +421,38 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
     )
   }
 
+  const annotateItems: MenuEntry[] = [
+    {
+      key: 'symbol',
+      label: t('annotate.symbol'),
+      icon: <IconCheckCircle />,
+      checked: tool === 'symbol',
+      disabled: noPages,
+      onSelect: enterSymbol
+    },
+    {
+      key: 'highlight',
+      label: t('annotate.highlight'),
+      icon: <IconHighlighter />,
+      shortcut: 'H',
+      checked: tool === 'highlight',
+      disabled: noPages,
+      onSelect: enterHighlight
+    },
+    {
+      key: 'shape',
+      label: t('annotate.shape'),
+      icon: <IconShapes />,
+      checked: tool === 'shape',
+      disabled: noPages,
+      onSelect: enterShape
+    }
+  ]
+
   const saveItems: MenuEntry[] = [
     {
       key: 'print',
-      label: '인쇄',
+      label: t('toolbar.print'),
       icon: <IconPrint />,
       shortcut: 'Ctrl+P',
       onSelect: () => onPrint(false)
@@ -358,7 +461,7 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
       ? [
           {
             key: 'print-page',
-            label: '현재 페이지만 인쇄',
+            label: t('save.printPage'),
             onSelect: () => onPrint(true)
           }
         ]
@@ -366,44 +469,55 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
     { key: 'sep-0', separator: true },
     {
       key: 'append-pages',
-      label: '현재 문서에 페이지 추가',
+      label: t('save.appendPages'),
       onSelect: () => void appendDocuments()
     },
     { key: 'sep-0b', separator: true },
     {
       key: 'save-as',
-      label: '다른 이름으로 저장',
+      label: t('save.saveAs'),
       shortcut: 'Ctrl+Shift+S',
       onSelect: () => void useStore.getState().saveDocumentAs()
     },
     {
       key: 'compress',
-      label: '용량 줄여 저장',
-      title: '병합 PDF를 최대 20MB로 저장합니다',
+      label: t('save.compress'),
       onSelect: () => void useStore.getState().exportPdf()
     },
+    {
+      key: 'pdf-advanced',
+      label: t('save.pdfOptimize'),
+      icon: <IconLock />,
+      onSelect: onPdfSaveOptions
+    },
+    {
+      key: 'pdf-split',
+      label: t('save.pdfSplit'),
+      icon: <IconSplit />,
+      onSelect: onPdfSplit
+    },
     { key: 'sep-1', separator: true },
-    { key: 'jpg', label: 'JPG로 저장', onSelect: () => void useStore.getState().exportImages({ format: 'jpeg' }) },
-    { key: 'png', label: 'PNG로 저장', onSelect: () => void useStore.getState().exportImages({ format: 'png' }) },
-    { key: 'docx', label: 'Word(.docx)로 저장', onSelect: () => void useStore.getState().exportDocx() }
+    { key: 'jpg', label: t('save.jpg'), onSelect: () => void useStore.getState().exportImages({ format: 'jpeg' }) },
+    { key: 'png', label: t('save.png'), onSelect: () => void useStore.getState().exportImages({ format: 'png' }) },
+    { key: 'docx', label: t('save.word'), onSelect: () => void useStore.getState().exportDocx() }
   ]
   if (pages.length > 1) {
     saveItems.push(
       { key: 'sep-2', separator: true },
       {
         key: 'jpg-page',
-        label: '현재 페이지 JPG로',
+        label: t('save.jpgPage'),
         onSelect: () => void useStore.getState().exportImages({ format: 'jpeg', selectedOnly: true })
       },
       {
         key: 'png-page',
-        label: '현재 페이지 PNG로',
+        label: t('save.pngPage'),
         onSelect: () => void useStore.getState().exportImages({ format: 'png', selectedOnly: true })
       },
-      { key: 'pdf-page', label: '현재 페이지 PDF로', onSelect: () => void useStore.getState().exportPdf({ selectedOnly: true }) },
+      { key: 'pdf-page', label: t('save.pdfPage'), onSelect: () => void useStore.getState().exportPdf({ selectedOnly: true }) },
       {
         key: 'docx-page',
-        label: '현재 페이지 Word(.docx)로',
+        label: t('save.wordPage'),
         onSelect: () => void useStore.getState().exportDocx({ selectedOnly: true })
       }
     )
@@ -411,7 +525,7 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
   if (documents.length > 1) {
     saveItems.push(
       { key: 'sep-3', separator: true },
-      { key: 'pdf-all', label: '모든 탭 합쳐 PDF 저장', onSelect: () => void useStore.getState().exportPdfAll() }
+      { key: 'pdf-all', label: t('save.pdfAll'), onSelect: () => void useStore.getState().exportPdfAll() }
     )
   }
 
@@ -419,7 +533,7 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
   if (collapsed.includes('find')) {
     moreItems.push({
       key: 'find',
-      label: '찾기 · 바꾸기',
+      label: t('toolbar.search'),
       icon: <IconSearch />,
       shortcut: 'F',
       disabled: noPages,
@@ -429,36 +543,57 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
   if (collapsed.includes('page')) {
     if (moreItems.length) moreItems.push({ key: 'sep-page', separator: true })
     moreItems.push(
-      { key: 'page-h', heading: '페이지' },
-      { key: 'rot-l', label: '왼쪽 회전', icon: <IconRotateLeft />, disabled: busy || !selected, onSelect: () => rotate('left') },
-      { key: 'rot-r', label: '오른쪽 회전', icon: <IconRotateRight />, disabled: busy || !selected, onSelect: () => rotate('right') },
-      { key: 'reorder', label: overview ? '순서바꾸기 닫기' : '순서바꾸기', icon: <IconReorder />, disabled: noPages, onSelect: onToggleOverview },
-      { key: 'del', label: '페이지 삭제', icon: <IconTrash />, danger: true, disabled: busy || !selected, onSelect: deletePage }
+      { key: 'page-h', heading: t('sidebar.pages') },
+      { key: 'rot-l', label: t('toolbar.rotateLeft'), icon: <IconRotateLeft />, disabled: busy || !selected, onSelect: () => rotate('left') },
+      { key: 'rot-r', label: t('toolbar.rotateRight'), icon: <IconRotateRight />, disabled: busy || !selected, onSelect: () => rotate('right') },
+      { key: 'reorder', label: overview ? t('toolbar.reorderClose') : t('toolbar.reorder'), icon: <IconReorder />, disabled: noPages, onSelect: onToggleOverview },
+      { key: 'del', label: t('toolbar.deletePage'), icon: <IconTrash />, danger: true, disabled: busy || !selected, onSelect: deletePage }
     )
   }
   if (collapsed.includes('view')) {
     if (moreItems.length) moreItems.push({ key: 'sep-view', separator: true })
     moreItems.push(
-      { key: 'view-h', heading: `보기 · ${Math.round(zoom * 100)}%` },
-      { key: 'zoom-out', label: '축소', icon: <IconMinus />, shortcut: 'Ctrl+-', disabled: noPages || zoom <= 0.25, onSelect: () => useStore.getState().zoomOut() },
-      { key: 'zoom-in', label: '확대', icon: <IconPlus />, shortcut: 'Ctrl++', disabled: noPages || zoom >= 4, onSelect: () => useStore.getState().zoomIn() },
-      { key: 'fit', label: '창에 맞춤', icon: <IconFit />, shortcut: 'Ctrl+0', disabled: noPages, onSelect: () => useStore.getState().resetZoom() }
+      { key: 'view-h', heading: `${t('mode.view')} · ${Math.round(zoom * 100)}%` },
+      { key: 'zoom-out', label: t('toolbar.zoomOut'), icon: <IconMinus />, shortcut: 'Ctrl+-', disabled: noPages || zoom <= 0.25, onSelect: () => useStore.getState().zoomOut() },
+      { key: 'zoom-in', label: t('toolbar.zoomIn'), icon: <IconPlus />, shortcut: 'Ctrl++', disabled: noPages || zoom >= 4, onSelect: () => useStore.getState().zoomIn() },
+      { key: 'fit', label: t('toolbar.fitPage'), icon: <IconFit />, shortcut: 'Ctrl+0', disabled: noPages, onSelect: () => useStore.getState().resetZoom() }
     )
   }
   if (moreItems.length) moreItems.push({ key: 'sep-tools', separator: true })
   moreItems.push(
-    { key: 'tools-h', heading: '추가 도구' },
+    { key: 'tools-h', heading: t('more.toolsHeading') },
+    {
+      key: 'watermark',
+      label: t('more.watermark'),
+      icon: <IconWatermark />,
+      disabled: noPages,
+      onSelect: onWatermark
+    },
+    {
+      key: 'page-numbers',
+      label: t('more.pageNumbers'),
+      icon: <IconHash />,
+      disabled: noPages,
+      onSelect: onPageNumbers
+    },
+    {
+      key: 'scan-enhance',
+      label: t('more.scanEnhance'),
+      icon: <IconScan />,
+      disabled: busy || !selected,
+      onSelect: onScanEnhance
+    },
+    { key: 'sep-tools-2', separator: true },
     {
       key: 'region-ocr',
-      label: tool === 'regionOcr' ? '영역 지정 다시 읽기 (사용 중)' : '영역 지정 다시 읽기',
+      label: tool === 'regionOcr' ? t('more.regionOcrActive') : t('more.regionOcr'),
       icon: <IconRegionOcr />,
-      title: '드래그한 영역만 고배율로 다시 인식해 복사하거나 바로 수정합니다',
       disabled: noPages,
       onSelect: enterRegionOcr
     },
     {
       key: 'copy-all',
-      label: '현재 페이지 전체 글자 복사',
+      label: t('more.copyAll'),
       icon: <IconCopyText />,
       shortcut: 'Ctrl+Shift+C',
       disabled: noPages,
@@ -466,16 +601,36 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
     },
     {
       key: 'crop',
-      label: tool === 'crop' ? '여백 자르기 (사용 중)' : '여백 자르기',
+      label: tool === 'crop' ? t('more.cropActive') : t('more.crop'),
       icon: <IconCrop />,
       shortcut: 'C',
       disabled: busy || !selected,
       onSelect: enterCrop
     },
+    { key: 'sep-prefs', separator: true },
+    {
+      key: 'continuous',
+      label: t('more.viewContinuous'),
+      icon: <IconScroll />,
+      checked: viewMode === 'continuous',
+      onSelect: () => setViewMode(viewMode === 'continuous' ? 'single' : 'continuous')
+    },
+    {
+      key: 'theme',
+      label: theme === 'dark' ? t('more.themeLight') : t('more.themeDark'),
+      icon: theme === 'dark' ? <IconSun /> : <IconMoon />,
+      onSelect: () => setTheme(theme === 'dark' ? 'light' : 'dark')
+    },
+    {
+      key: 'lang',
+      label: t('more.language'),
+      icon: <IconGlobe />,
+      onSelect: () => setLang(lang === 'ko' ? 'en' : 'ko')
+    },
     { key: 'sep-help', separator: true },
     {
       key: 'shortcuts',
-      label: '단축키 안내',
+      label: t('more.shortcuts'),
       icon: <IconHelp />,
       shortcut: 'F1',
       onSelect: onShortcuts
@@ -485,18 +640,27 @@ export function Toolbar({ onSign, onAbout, onShortcuts, onPrint, overview, onTog
   return (
     <header ref={headerRef} className="toolbar">
       <div className="toolbar-row">
-        {renderGroups(collapsed)}
+        {renderGroups(collapsed, false)}
         <div className="toolbar-end">{renderSave(false)}</div>
       </div>
       <div ref={measureRef} className="toolbar-row toolbar-measure" aria-hidden="true" inert>
-        {renderGroups([])}
+        {renderGroups([], true)}
         <div className="toolbar-end">{renderSave(true)}</div>
       </div>
+      {openMenu === 'annotate' ? (
+        <ToolbarMenu
+          anchorRef={annotateRef}
+          label={t('toolbar.annotate')}
+          align="left"
+          items={annotateItems}
+          onClose={() => setOpenMenu(null)}
+        />
+      ) : null}
       {openMenu === 'save' ? (
-        <ToolbarMenu anchorRef={saveMenuRef} label="저장 방법" items={saveItems} onClose={() => setOpenMenu(null)} />
+        <ToolbarMenu anchorRef={saveMenuRef} label={t('toolbar.saveMethods')} items={saveItems} onClose={() => setOpenMenu(null)} />
       ) : null}
       {openMenu === 'more' ? (
-        <ToolbarMenu anchorRef={moreRef} label="더보기" items={moreItems} onClose={() => setOpenMenu(null)} />
+        <ToolbarMenu anchorRef={moreRef} label={t('toolbar.more')} items={moreItems} onClose={() => setOpenMenu(null)} />
       ) : null}
     </header>
   )

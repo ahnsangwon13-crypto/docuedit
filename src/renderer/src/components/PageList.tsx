@@ -8,12 +8,14 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useEffect } from 'react'
-import type { PageItem } from '../types'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { PageItem, PdfOutlineItem } from '../types'
 import { useStore } from '../store'
+import { useT } from '../lib/i18n'
+import { setViewMode, useViewMode } from '../lib/prefs'
 import { appendDocuments } from '../lib/tools'
 import { BLANK_IMAGE, useThumbnail } from '../lib/thumbs'
-import { IconPlus, IconSidebar } from './icons'
+import { IconPlus, IconScroll, IconSidebar } from './icons'
 
 interface PageListProps {
   collapsed: boolean
@@ -43,15 +45,60 @@ function SortablePage({ page, selected }: { page: PageItem; selected: boolean })
   )
 }
 
+function OutlineBranch({
+  items,
+  depth,
+  activePageNumber,
+  onJump
+}: {
+  items: PdfOutlineItem[]
+  depth: number
+  activePageNumber: number
+  onJump: (pageNumber: number) => void
+}): ReactNode {
+  return items.map((item, idx) => (
+    <div key={`${depth}-${idx}-${item.title}`}>
+      <button
+        type="button"
+        className={`outline-item${activePageNumber === item.pageNumber ? ' active' : ''}`}
+        style={{ paddingLeft: 10 + depth * 12 }}
+        title={`${item.title} (${item.pageNumber})`}
+        onClick={() => onJump(item.pageNumber)}
+      >
+        <span className="outline-item-title">{item.title}</span>
+        <span className="outline-item-page">{item.pageNumber}</span>
+      </button>
+      {item.children?.length ? (
+        <OutlineBranch
+          items={item.children}
+          depth={depth + 1}
+          activePageNumber={activePageNumber}
+          onJump={onJump}
+        />
+      ) : null}
+    </div>
+  ))
+}
+
 export function PageList({ collapsed, onToggleCollapse }: PageListProps) {
+  const t = useT()
+  const activeDoc = useStore((s) => s.documents.find((doc) => doc.id === s.activeDocId))
   const pages = useStore((s) => s.pages)
   const selectedId = useStore((s) => s.selectedId)
+  const viewMode = useViewMode()
+  const outline = activeDoc?.outline
+  const hasOutline = Boolean(outline && outline.length > 0)
+  const [tab, setTab] = useState<'pages' | 'outline'>('pages')
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
   useEffect(() => {
-    if (collapsed) return
+    if (!hasOutline && tab === 'outline') setTab('pages')
+  }, [hasOutline, tab, activeDoc?.id])
+
+  useEffect(() => {
+    if (collapsed || tab !== 'pages') return
     document.querySelector('.page-card.selected')?.scrollIntoView({ block: 'nearest' })
-  }, [selectedId, collapsed])
+  }, [selectedId, collapsed, tab])
 
   function onDragEnd(event: DragEndEvent): void {
     const { active, over } = event
@@ -62,14 +109,16 @@ export function PageList({ collapsed, onToggleCollapse }: PageListProps) {
     useStore.getState().reorder(arrayMove(ids, oldIndex, newIndex))
   }
 
+  const activePageNumber = Math.max(1, pages.findIndex((p) => p.id === selectedId) + 1)
+
   if (collapsed) {
     return (
-      <aside className="sidebar-collapsed-rail" aria-label="페이지 목록 (접힘)">
+      <aside className="sidebar-collapsed-rail" aria-label={t('sidebar.pages')}>
         <button
           type="button"
           className="sidebar-toggle-btn"
-          title="페이지 목록 펼치기 (Ctrl+B)"
-          aria-label="페이지 목록 펼치기"
+          title={t('sidebar.expand')}
+          aria-label={t('sidebar.expand')}
           onClick={onToggleCollapse}
         >
           <IconSidebar size={16} />
@@ -79,37 +128,88 @@ export function PageList({ collapsed, onToggleCollapse }: PageListProps) {
   }
 
   return (
-    <aside className="sidebar" aria-label="페이지 목록">
+    <aside className="sidebar" aria-label={t('sidebar.pages')}>
       <div className="sidebar-header">
-        <span className="sidebar-title">페이지 ({pages.length})</span>
-        <button
-          type="button"
-          className="sidebar-toggle-btn"
-          title="페이지 목록 접기 (Ctrl+B)"
-          aria-label="페이지 목록 접기"
-          onClick={onToggleCollapse}
-        >
-          <IconSidebar size={16} />
-        </button>
+        {hasOutline ? (
+          <div className="sidebar-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'pages'}
+              className={`sidebar-tab${tab === 'pages' ? ' active' : ''}`}
+              onClick={() => setTab('pages')}
+            >
+              {t('sidebar.pages')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'outline'}
+              className={`sidebar-tab${tab === 'outline' ? ' active' : ''}`}
+              onClick={() => setTab('outline')}
+            >
+              {t('sidebar.outline')}
+            </button>
+          </div>
+        ) : (
+          <span className="sidebar-title">
+            {t('sidebar.pages')} ({pages.length})
+          </span>
+        )}
+        <div className="sidebar-header-actions">
+          <button
+            type="button"
+            className={`sidebar-toggle-btn${viewMode === 'continuous' ? ' active' : ''}`}
+            title={viewMode === 'continuous' ? t('sidebar.viewSingle') : t('sidebar.viewContinuous')}
+            aria-label={viewMode === 'continuous' ? t('sidebar.viewSingle') : t('sidebar.viewContinuous')}
+            aria-pressed={viewMode === 'continuous'}
+            onClick={() => setViewMode(viewMode === 'continuous' ? 'single' : 'continuous')}
+          >
+            <IconScroll size={15} />
+          </button>
+          <button
+            type="button"
+            className="sidebar-toggle-btn"
+            title={t('sidebar.collapse')}
+            aria-label={t('sidebar.collapse')}
+            onClick={onToggleCollapse}
+          >
+            <IconSidebar size={16} />
+          </button>
+        </div>
       </div>
-      <div className="sidebar-list">
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-          <SortableContext items={pages.map((page) => page.id)} strategy={verticalListSortingStrategy}>
-            {pages.map((page) => (
-              <SortablePage key={page.id} page={page} selected={page.id === selectedId} />
-            ))}
-          </SortableContext>
-        </DndContext>
-      </div>
+      {tab === 'outline' && outline?.length ? (
+        <div className="sidebar-list outline-list" role="tree" aria-label={t('sidebar.outline')}>
+          <OutlineBranch
+            items={outline}
+            depth={0}
+            activePageNumber={activePageNumber}
+            onJump={(pageNumber) => {
+              const target = pages[pageNumber - 1]
+              if (target) useStore.getState().selectPage(target.id)
+            }}
+          />
+        </div>
+      ) : (
+        <div className="sidebar-list">
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+            <SortableContext items={pages.map((page) => page.id)} strategy={verticalListSortingStrategy}>
+              {pages.map((page) => (
+                <SortablePage key={page.id} page={page} selected={page.id === selectedId} />
+              ))}
+            </SortableContext>
+          </DndContext>
+        </div>
+      )}
       <div className="sidebar-footer">
         <button
           type="button"
           className="sidebar-add-btn"
-          title="현재 문서 뒤에 PDF나 이미지 페이지 추가"
+          title={t('sidebar.addPagesTitle')}
           onClick={() => void appendDocuments()}
         >
           <IconPlus />
-          <span>페이지 추가</span>
+          <span>{t('sidebar.addPages')}</span>
         </button>
       </div>
     </aside>

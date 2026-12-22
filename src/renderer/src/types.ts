@@ -8,7 +8,24 @@ export type DocType =
   | 'contract'
   | 'other'
 
-export type Tool = 'select' | 'text' | 'sign' | 'redact' | 'mask' | 'crop' | 'regionOcr'
+export type Tool =
+  | 'select'
+  | 'text'
+  | 'sign'
+  | 'redact'
+  | 'mask'
+  | 'crop'
+  | 'regionOcr'
+  | 'symbol'
+  | 'highlight'
+  | 'shape'
+
+export type SymbolKind = 'check' | 'circle' | 'cross'
+export type ShapeKind = 'highlight' | 'rect' | 'arrow' | 'line'
+export type PiiKind = 'rrn' | 'phone' | 'account' | 'bizno' | 'email'
+export type ThemeMode = 'dark' | 'light'
+export type AppLang = 'ko' | 'en'
+export type ViewMode = 'single' | 'continuous'
 
 export interface OcrWord {
   text: string
@@ -75,10 +92,73 @@ export interface EraseOverlay {
   mask?: boolean
 }
 
-export type Overlay = TextOverlay | SignatureOverlay | ImageOverlay | EraseOverlay
+export interface ShapeOverlay {
+  id: string
+  type: 'shape'
+  kind: ShapeKind
+  x: number
+  y: number
+  width: number
+  height: number
+  color: string
+  strokeWidth: number
+  opacity?: number
+  /** Normalized 0..1 endpoints inside bounding box for line/arrow direction. */
+  x1?: number
+  y1?: number
+  x2?: number
+  y2?: number
+}
+
+export interface SymbolOverlay {
+  id: string
+  type: 'symbol'
+  symbol: SymbolKind
+  x: number
+  y: number
+  width: number
+  height: number
+  color: string
+  strokeWidth?: number
+}
+
+export type Overlay =
+  | TextOverlay
+  | SignatureOverlay
+  | ImageOverlay
+  | EraseOverlay
+  | ShapeOverlay
+  | SymbolOverlay
 
 export function isStampOverlay(overlay: Overlay): overlay is SignatureOverlay | ImageOverlay {
   return overlay.type === 'signature' || overlay.type === 'image'
+}
+
+export interface WatermarkConfig {
+  text: string
+  color: string
+  opacity: number
+  angle: number
+  size: 'small' | 'medium' | 'large'
+  tiled: boolean
+}
+
+export type PageNumberFormat = 'slash' | 'dash' | 'plain' | 'pageOf'
+export type PageNumberPosition = 'bottom-center' | 'bottom-right' | 'bottom-left' | 'top-right'
+
+export interface PageNumberConfig {
+  format: PageNumberFormat
+  position: PageNumberPosition
+  start: number
+  fontSize: number
+  skipFirst: boolean
+  color: string
+}
+
+export interface PdfOutlineItem {
+  title: string
+  pageNumber: number
+  children?: PdfOutlineItem[]
 }
 
 export interface PageItem {
@@ -89,6 +169,7 @@ export interface PageItem {
   height: number
   docType: DocType
   overlays: Overlay[]
+  watermark?: WatermarkConfig
   ocrText?: string
   ocrWords?: OcrWord[]
   ocrSource?: 'pdf' | 'win' | 'tess'
@@ -105,6 +186,8 @@ export interface OpenDocument {
   selectedOverlayId: string | null
   savedPath?: string
   dirty?: boolean
+  outline?: PdfOutlineItem[]
+  pageNumbers?: PageNumberConfig
 }
 
 export const DOC_TYPE_LABELS: Record<DocType, string> = {
@@ -128,4 +211,3 @@ export const DOC_TYPE_ORDER: DocType[] = [
   'contract',
   'other'
 ]
-

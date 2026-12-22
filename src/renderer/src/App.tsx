@@ -4,8 +4,11 @@ import { DocTabs } from './components/DocTabs'
 import { DropZone } from './components/DropZone'
 import { PageCanvas } from './components/PageCanvas'
 import { PageList } from './components/PageList'
+import { PageNumberModal } from './components/PageNumberModal'
 import { PageOverview } from './components/PageOverview'
+import { PdfSaveModal } from './components/PdfSaveModal'
 import { PrintPreviewModal } from './components/PrintPreviewModal'
+import { ScanEnhanceModal } from './components/ScanEnhanceModal'
 import { SearchBar } from './components/SearchBar'
 import { PasswordModal } from './components/PasswordModal'
 import { RecoveryDialog, type RecoveryOffer } from './components/RecoveryDialog'
@@ -14,10 +17,12 @@ import { SignatureModal } from './components/SignatureModal'
 import { Toolbar } from './components/Toolbar'
 import { UpdateDialog } from './components/UpdateDialog'
 import { UnsavedDialog } from './components/UnsavedDialog'
+import { WatermarkModal } from './components/WatermarkModal'
 import { clipboardHasImage, dropImagesOnPage, imageFilesFromPaste, insertClipboardImage, insertPastedImages, isRasterImage, isTypingTarget, ocrPasteBlocked, pasteSignatureClip } from './lib/clipboardImage'
+import { initPrefs } from './lib/prefs'
 import { restoreRecoveryDocuments } from './lib/recovery'
 import { requestCloseDocument, settleDirtyDocuments, unsavedPromptOpen } from './lib/unsaved'
-import { enterCrop, enterMask, enterRedact, enterSelect, enterText, idleShortcut, openDocuments, pickAndInsertImages } from './lib/tools'
+import { enterCrop, enterHighlight, enterMask, enterRedact, enterSelect, enterText, idleShortcut, openDocuments, pickAndInsertImages } from './lib/tools'
 import { openedToFiles, tagSourcePath } from './lib/files'
 import { koreanFonts } from './lib/fonts'
 import { useStore } from './store'
@@ -26,12 +31,21 @@ const SIDEBAR_COLLAPSED_KEY = 'docuedit.sidebarCollapsed'
 
 export default function App() {
   const documents = useStore((s) => s.documents)
+  const activeDocId = useStore((s) => s.activeDocId)
+  const pages = useStore((s) => s.pages)
+  const selectedId = useStore((s) => s.selectedId)
   const busy = useStore((s) => s.busy)
   const status = useStore((s) => s.status)
   const toast = useStore((s) => s.toast)
+  const activeDoc = documents.find((doc) => doc.id === activeDocId)
+  const selectedPage = pages.find((page) => page.id === selectedId) ?? pages[0]
   const [signOpen, setSignOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [watermarkOpen, setWatermarkOpen] = useState(false)
+  const [pageNumberOpen, setPageNumberOpen] = useState(false)
+  const [scanEnhanceOpen, setScanEnhanceOpen] = useState(false)
+  const [pdfSaveTab, setPdfSaveTab] = useState<'optimize' | 'split' | null>(null)
   const [printPreview, setPrintPreview] = useState<{ initialRange: 'all' | 'current' } | null>(null)
   const [recoveryOffer, setRecoveryOffer] = useState<RecoveryOffer | null>(null)
   const [restoring, setRestoring] = useState(false)
@@ -52,6 +66,10 @@ export default function App() {
       return false
     }
   })
+
+  useEffect(() => {
+    initPrefs()
+  }, [])
 
   useEffect(() => {
     try {
@@ -309,6 +327,11 @@ export default function App() {
           enterMask()
           return
         }
+        if (code === 'KeyH') {
+          event.preventDefault()
+          enterHighlight()
+          return
+        }
         if (code === 'KeyC') {
           event.preventDefault()
           enterCrop()
@@ -397,6 +420,31 @@ export default function App() {
           if (state.busy || state.pages.length === 0) return
           setPrintPreview({ initialRange: selectedOnly ? 'current' : 'all' })
         }}
+        onWatermark={() => {
+          const state = useStore.getState()
+          if (state.busy || state.pages.length === 0) return
+          setWatermarkOpen(true)
+        }}
+        onPageNumbers={() => {
+          const state = useStore.getState()
+          if (state.busy || state.pages.length === 0) return
+          setPageNumberOpen(true)
+        }}
+        onScanEnhance={() => {
+          const state = useStore.getState()
+          if (state.busy || !state.selectedId) return
+          setScanEnhanceOpen(true)
+        }}
+        onPdfSaveOptions={() => {
+          const state = useStore.getState()
+          if (state.busy || state.pages.length === 0) return
+          setPdfSaveTab('optimize')
+        }}
+        onPdfSplit={() => {
+          const state = useStore.getState()
+          if (state.busy || state.pages.length === 0) return
+          setPdfSaveTab('split')
+        }}
         overview={overview}
         onToggleOverview={() => setOverview((open) => !open)}
       />
@@ -443,6 +491,42 @@ export default function App() {
       {signOpen ? <SignatureModal onClose={() => setSignOpen(false)} /> : null}
       {aboutOpen ? <AboutDialog onClose={() => setAboutOpen(false)} /> : null}
       {shortcutsOpen ? <ShortcutsDialog onClose={() => setShortcutsOpen(false)} /> : null}
+      {watermarkOpen ? (
+        <WatermarkModal
+          initial={selectedPage?.watermark}
+          hasAnyWatermark={pages.some((p) => Boolean(p.watermark?.text.trim()))}
+          onApply={(config, scope) => useStore.getState().setWatermark(config, scope)}
+          onClear={(scope) => useStore.getState().setWatermark(undefined, scope)}
+          onClose={() => setWatermarkOpen(false)}
+        />
+      ) : null}
+      {pageNumberOpen ? (
+        <PageNumberModal
+          initial={activeDoc?.pageNumbers}
+          totalPages={pages.length}
+          onApply={(config) => useStore.getState().setPageNumbers(config)}
+          onClear={() => useStore.getState().setPageNumbers(undefined)}
+          onClose={() => setPageNumberOpen(false)}
+        />
+      ) : null}
+      {scanEnhanceOpen && selectedPage ? (
+        <ScanEnhanceModal
+          page={selectedPage}
+          onApply={(enhanced) => useStore.getState().replacePageImage(selectedPage.id, enhanced)}
+          onClose={() => setScanEnhanceOpen(false)}
+        />
+      ) : null}
+      {pdfSaveTab && activeDoc ? (
+        <PdfSaveModal
+          pages={pages}
+          defaultName={activeDoc.name}
+          pageNumbers={activeDoc.pageNumbers}
+          initialTab={pdfSaveTab}
+          onSaveOptimized={(opts) => useStore.getState().exportPdfAdvanced(opts)}
+          onSplitSave={(groups) => useStore.getState().splitPdf(groups)}
+          onClose={() => setPdfSaveTab(null)}
+        />
+      ) : null}
       {printPreview ? (
         <PrintPreviewModal
           initialRange={printPreview.initialRange}

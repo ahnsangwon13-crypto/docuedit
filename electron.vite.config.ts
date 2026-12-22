@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['mammoth'] })],
+    plugins: [externalizeDepsPlugin({ exclude: ['mammoth', 'jszip'] })],
     build: {
       rollupOptions: {
         input: {

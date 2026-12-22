@@ -18,6 +18,7 @@ interface PrintPreviewModalProps {
 export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalProps) {
   const pages = useStore((s) => s.pages)
   const selectedId = useStore((s) => s.selectedId)
+  const pageNumbers = useStore((s) => s.documents.find((doc) => doc.id === s.activeDocId)?.pageNumbers)
 
   const currentPageIndex = useMemo(() => {
     const idx = pages.findIndex((page) => page.id === selectedId)
@@ -127,7 +128,14 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
         if (cancelled) break
         if (urlsRef.current.has(page.id)) continue
         try {
-          const url = await renderPrintPreviewUrl(page, 1100)
+          const idx = pages.findIndex((item) => item.id === page.id)
+          const url = await renderPrintPreviewUrl(
+            page,
+            1100,
+            pageNumbers && idx >= 0
+              ? { pageNumbers, pageIndex: idx, totalPages: pages.length }
+              : undefined
+          )
           if (cancelled) {
             URL.revokeObjectURL(url)
             break
@@ -143,7 +151,7 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
     return () => {
       cancelled = true
     }
-  }, [pages, rangeState.indices])
+  }, [pages, rangeState.indices, pageNumbers])
 
   const sheetCount = rangeState.indices.length
   const canPrint = !printing && sheetCount > 0 && !rangeState.error

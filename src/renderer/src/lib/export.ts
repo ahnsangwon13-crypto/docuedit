@@ -1,5 +1,21 @@
-import { degrees, PDFDocument, rgb, type PDFImage, type PDFPage, type RGB, type Rotation } from 'pdf-lib'
-import type { PageItem, TextOverlay } from '../types'
+import {
+  degrees,
+  LineCapStyle,
+  PDFDocument,
+  rgb,
+  type PDFImage,
+  type PDFPage,
+  type RGB,
+  type Rotation
+} from 'pdf-lib'
+import type {
+  PageItem,
+  PageNumberConfig,
+  ShapeOverlay,
+  SymbolOverlay,
+  TextOverlay,
+  WatermarkConfig
+} from '../types'
 import { loadImage } from './images'
 import { pdfPageSource, type PdfSource } from './pdfSource'
 import { baselineOffset, fontStack, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from './textMetrics'
@@ -11,7 +27,7 @@ const IMAGE_MAX_EDGE = 4400
 const QUALITY_HIGH = 0.92
 const QUALITY_MIN = 0.2
 const QUALITY_FLOOR = 0.7
-/** First step keeps the page raster as it is (300 DPI A4 is 3508); later steps only to fit MAX_PDF_BYTES. */
+/** First step keeps the page raster as it is (300 DPI A4 is 3508); later steps only to fit target bytes. */
 const EDGE_STEPS = [4400, 3000, 2400, 2000, 1600, 1200, 900, 700, 600]
 
 export type ImageSaveFormat = 'jpeg' | 'png'
@@ -20,6 +36,42 @@ export interface PdfExportResult {
   data: ArrayBuffer
   bytes: number
   withinLimit: boolean
+}
+
+export interface PdfExportOptions {
+  maxBytes?: number
+  password?: string
+  pageNumbers?: PageNumberConfig
+}
+
+export interface PageRenderOptions {
+  pageNumbers?: PageNumberConfig
+  pageIndex?: number
+  totalPages?: number
+}
+
+type ExtendedApi = Window['api'] & {
+  encryptPdf?: (data: ArrayBuffer, userPassword: string) => Promise<ArrayBuffer>
+}
+
+export function formatPageNumberText(
+  config: PageNumberConfig,
+  index0: number,
+  total: number
+): string | null {
+  if (config.skipFirst && index0 === 0) return null
+  const num = config.start + index0
+  const totalNum = config.start + Math.max(0, total - 1)
+  switch (config.format) {
+    case 'slash':
+      return `${num} / ${totalNum}`
+    case 'dash':
+      return `- ${num} -`
+    case 'plain':
+      return `${num}`
+    case 'pageOf':
+      return `Page ${num} of ${totalNum}`
+  }
 }
 
 function canvasFont(overlay: TextOverlay, scale: number): string {
@@ -66,12 +118,209 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number)
 async function fontsReady(page: PageItem): Promise<void> {
   const fonts = document.fonts
   if (!fonts) return
-  const texts = page.overlays.filter((overlay): overlay is TextOverlay => overlay.type === 'text' && Boolean(overlay.text.trim()))
+  const texts = page.overlays.filter(
+    (overlay): overlay is TextOverlay => overlay.type === 'text' && Boolean(overlay.text.trim())
+  )
   await Promise.all(texts.map((overlay) => fonts.load(canvasFont(overlay, 1), overlay.text).catch(() => [])))
   await fonts.ready
 }
 
-export async function renderPageCanvas(page: PageItem, maxEdge: number): Promise<HTMLCanvasElement> {
+function drawShapeOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  overlay: ShapeOverlay,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ox: number
+): void {
+  ctx.save()
+  const color = overlay.color || '#facc15'
+  const sw = Math.max(1, (overlay.strokeWidth || 3) * ox)
+
+  if (overlay.kind === 'highlight') {
+    ctx.globalCompositeOperation = 'multiply'
+    ctx.globalAlpha = overlay.opacity ?? 0.35
+    ctx.fillStyle = color
+    ctx.fillRect(x, y, w, h)
+    ctx.restore()
+    return
+  }
+
+  ctx.globalAlpha = overlay.opacity ?? 1
+  ctx.strokeStyle = color
+  ctx.fillStyle = color
+  ctx.lineWidth = sw
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+
+  if (overlay.kind === 'rect') {
+    const inset = sw / 2
+    ctx.strokeRect(x + inset, y + inset, Math.max(1, w - sw), Math.max(1, h - sw))
+  } else {
+    const p1x = x + (overlay.x1 ?? 0) * w
+    const p1y = y + (overlay.y1 ?? 0.5) * h
+    const p2x = x + (overlay.x2 ?? 1) * w
+    const p2y = y + (overlay.y2 ?? 0.5) * h
+    ctx.beginPath()
+    ctx.moveTo(p1x, p1y)
+    ctx.lineTo(p2x, p2y)
+    ctx.stroke()
+
+    if (overlay.kind === 'arrow') {
+      const angle = Math.atan2(p2y - p1y, p2x - p1x)
+      const headLen = Math.max(sw * 3.4, Math.min(28 * ox, Math.hypot(p2x - p1x, p2y - p1y) * 0.35))
+      const spread = Math.PI / 6
+      ctx.beginPath()
+      ctx.moveTo(p2x - headLen * Math.cos(angle - spread), p2y - headLen * Math.sin(angle - spread))
+      ctx.lineTo(p2x, p2y)
+      ctx.lineTo(p2x - headLen * Math.cos(angle + spread), p2y - headLen * Math.sin(angle + spread))
+      ctx.stroke()
+    }
+  }
+
+  ctx.restore()
+}
+
+function drawSymbolOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  overlay: SymbolOverlay,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ox: number
+): void {
+  ctx.save()
+  const sw = Math.max(1.5, (overlay.strokeWidth ?? Math.max(2, Math.min(overlay.width, overlay.height) * 0.11)) * ox)
+  ctx.strokeStyle = overlay.color || '#111827'
+  ctx.lineWidth = sw
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+
+  if (overlay.symbol === 'check') {
+    ctx.beginPath()
+    ctx.moveTo(x + w * 0.16, y + h * 0.54)
+    ctx.lineTo(x + w * 0.42, y + h * 0.8)
+    ctx.lineTo(x + w * 0.84, y + h * 0.22)
+    ctx.stroke()
+  } else if (overlay.symbol === 'circle') {
+    ctx.beginPath()
+    ctx.ellipse(
+      x + w / 2,
+      y + h / 2,
+      Math.max(1, (w - sw * 1.4) / 2),
+      Math.max(1, (h - sw * 1.4) / 2),
+      0,
+      0,
+      Math.PI * 2
+    )
+    ctx.stroke()
+  } else {
+    ctx.beginPath()
+    ctx.moveTo(x + w * 0.2, y + h * 0.2)
+    ctx.lineTo(x + w * 0.8, y + h * 0.8)
+    ctx.moveTo(x + w * 0.8, y + h * 0.2)
+    ctx.lineTo(x + w * 0.2, y + h * 0.8)
+    ctx.stroke()
+  }
+
+  ctx.restore()
+}
+
+function watermarkFontSize(wm: WatermarkConfig, minEdge: number): number {
+  const factor = wm.size === 'small' ? 0.055 : wm.size === 'large' ? 0.135 : 0.09
+  return Math.max(12, Math.round(minEdge * factor))
+}
+
+function drawWatermarkOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  wm: WatermarkConfig,
+  width: number,
+  height: number
+): void {
+  const text = wm.text.trim()
+  if (!text) return
+
+  ctx.save()
+  const fontSize = watermarkFontSize(wm, Math.min(width, height))
+  ctx.font = `700 ${fontSize}px ${fontStack('Malgun Gothic')}`
+  ctx.fillStyle = wm.color || '#64748b'
+  ctx.globalAlpha = Math.max(0.05, Math.min(0.95, wm.opacity))
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  const rad = (wm.angle * Math.PI) / 180
+  ctx.translate(width / 2, height / 2)
+  ctx.rotate(rad)
+
+  if (!wm.tiled) {
+    ctx.fillText(text, 0, 0)
+  } else {
+    const diag = Math.hypot(width, height) * 0.75
+    const textW = Math.max(fontSize * 2, ctx.measureText(text).width)
+    const stepX = textW + fontSize * 2.1
+    const stepY = fontSize * 3.1
+    let row = 0
+    for (let y = -diag; y <= diag; y += stepY) {
+      const xOffset = row % 2 === 1 ? stepX * 0.5 : 0
+      for (let x = -diag - stepX; x <= diag + stepX; x += stepX) {
+        ctx.fillText(text, x + xOffset, y)
+      }
+      row += 1
+    }
+  }
+
+  ctx.restore()
+}
+
+const PAGE_NUM_MARGIN_X = 36
+const PAGE_NUM_MARGIN_Y = 26
+
+function drawPageNumberOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  config: PageNumberConfig,
+  text: string,
+  width: number,
+  height: number,
+  ox: number,
+  oy: number
+): void {
+  ctx.save()
+  // Page coordinates are 2x PDF points, so multiply pt size by 2 * ox.
+  const fontSize = Math.max(10, config.fontSize * 2 * ox)
+  ctx.font = `500 ${fontSize}px ${fontStack('Malgun Gothic')}`
+  ctx.fillStyle = config.color || '#334155'
+
+  const mx = PAGE_NUM_MARGIN_X * ox
+  const my = PAGE_NUM_MARGIN_Y * oy
+
+  if (config.position === 'bottom-center') {
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'bottom'
+    ctx.fillText(text, width / 2, height - my)
+  } else if (config.position === 'bottom-right') {
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'bottom'
+    ctx.fillText(text, width - mx, height - my)
+  } else if (config.position === 'bottom-left') {
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'bottom'
+    ctx.fillText(text, mx, height - my)
+  } else {
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'top'
+    ctx.fillText(text, width - mx, my)
+  }
+
+  ctx.restore()
+}
+
+export async function renderPageCanvas(
+  page: PageItem,
+  maxEdge: number,
+  opts?: PageRenderOptions
+): Promise<HTMLCanvasElement> {
   await fontsReady(page)
   const image = await loadImage(page.imageUrl)
   const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight))
@@ -103,6 +352,16 @@ export async function renderPageCanvas(page: PageItem, maxEdge: number): Promise
       const bleedX = overlay.mask ? 0 : 0.8 * ox
       const bleedY = overlay.mask ? 0 : 0.8 * oy
       ctx.fillRect(x - bleedX, y - bleedY, w + bleedX * 2, h + bleedY * 2)
+      continue
+    }
+
+    if (overlay.type === 'shape') {
+      drawShapeOnCanvas(ctx, overlay, x, y, w, h, ox)
+      continue
+    }
+
+    if (overlay.type === 'symbol') {
+      drawSymbolOnCanvas(ctx, overlay, x, y, w, h, ox)
       continue
     }
 
@@ -143,6 +402,17 @@ export async function renderPageCanvas(page: PageItem, maxEdge: number): Promise
     }
   }
 
+  if (page.watermark?.text.trim()) {
+    drawWatermarkOnCanvas(ctx, page.watermark, width, height)
+  }
+
+  if (opts?.pageNumbers && typeof opts.pageIndex === 'number' && typeof opts.totalPages === 'number') {
+    const label = formatPageNumberText(opts.pageNumbers, opts.pageIndex, opts.totalPages)
+    if (label) {
+      drawPageNumberOnCanvas(ctx, opts.pageNumbers, label, width, height, ox, oy)
+    }
+  }
+
   return canvas
 }
 
@@ -150,9 +420,10 @@ async function flattenPage(
   page: PageItem,
   quality: number,
   maxEdge: number,
-  format: ImageSaveFormat = 'jpeg'
+  format: ImageSaveFormat = 'jpeg',
+  renderOpts?: PageRenderOptions
 ): Promise<Blob> {
-  const canvas = await renderPageCanvas(page, maxEdge)
+  const canvas = await renderPageCanvas(page, maxEdge, renderOpts)
   if (format === 'png') return canvasToBlob(canvas, 'image/png')
   return canvasToBlob(canvas, 'image/jpeg', quality)
 }
@@ -167,10 +438,20 @@ function copyPdfBytes(saved: Uint8Array): ArrayBuffer {
 const POINTS_PER_PAGE_UNIT = 0.5
 
 /** Pages are drawn one at a time so a long document never holds every full-resolution page at once. */
-async function pdfFromPages(pages: PageItem[], maxEdge: number, quality: number): Promise<ArrayBuffer> {
+async function pdfFromPages(
+  pages: PageItem[],
+  maxEdge: number,
+  quality: number,
+  pageNumbers?: PageNumberConfig
+): Promise<ArrayBuffer> {
   const pdf = await PDFDocument.create()
-  for (const page of pages) {
-    const canvas = await renderPageCanvas(page, maxEdge)
+  for (let index = 0; index < pages.length; index += 1) {
+    const page = pages[index]
+    const canvas = await renderPageCanvas(
+      page,
+      maxEdge,
+      pageNumbers ? { pageNumbers, pageIndex: index, totalPages: pages.length } : undefined
+    )
     const blob = await canvasToBlob(canvas, 'image/jpeg', quality)
     canvas.width = 0
     canvas.height = 0
@@ -185,9 +466,9 @@ async function pdfFromPages(pages: PageItem[], maxEdge: number, quality: number)
   return copyPdfBytes(saved)
 }
 
-function asResult(data: ArrayBuffer): PdfExportResult {
+function asResult(data: ArrayBuffer, limitBytes: number): PdfExportResult {
   const bytes = data.byteLength
-  return { data, bytes, withinLimit: bytes <= MAX_PDF_BYTES }
+  return { data, bytes, withinLimit: bytes <= limitBytes }
 }
 
 function smallerResult(current: PdfExportResult | null, next: PdfExportResult): PdfExportResult {
@@ -325,6 +606,31 @@ function mapVisualRectToPdf(
   return { x: box.x + u, y: box.y + box.height - v - h, width: w, height: h, rotate: degrees(0) }
 }
 
+function mapVisualPointToPdf(
+  px: number,
+  py: number,
+  pageWidth: number,
+  pageHeight: number,
+  box: PdfBox,
+  totalRot: QuarterTurn
+): { x: number; y: number } {
+  const viewW = totalRot === 90 || totalRot === 270 ? box.height : box.width
+  const viewH = totalRot === 90 || totalRot === 270 ? box.width : box.height
+  const u = (px / Math.max(1, pageWidth)) * viewW
+  const v = (py / Math.max(1, pageHeight)) * viewH
+
+  if (totalRot === 90) {
+    return { x: box.x + v, y: box.y + u }
+  }
+  if (totalRot === 180) {
+    return { x: box.x + box.width - u, y: box.y + v }
+  }
+  if (totalRot === 270) {
+    return { x: box.x + box.width - v, y: box.y + box.height - u }
+  }
+  return { x: box.x + u, y: box.y + box.height - v }
+}
+
 async function embedDataUrlImage(
   out: PDFDocument,
   dataUrl: string,
@@ -406,12 +712,216 @@ async function renderTextOverlayPng(overlay: TextOverlay): Promise<Uint8Array | 
   return new Uint8Array(await blob.arrayBuffer())
 }
 
+async function renderWatermarkPng(
+  wm: WatermarkConfig,
+  pageW: number,
+  pageH: number
+): Promise<Uint8Array | null> {
+  if (!wm.text.trim()) return null
+  const scale = Math.min(1, 1600 / Math.max(1, pageW, pageH))
+  const width = Math.max(1, Math.round(pageW * scale))
+  const height = Math.max(1, Math.round(pageH * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('캔버스를 사용할 수 없습니다.')
+  drawWatermarkOnCanvas(ctx, wm, width, height)
+  const blob = await canvasToBlob(canvas, 'image/png')
+  canvas.width = 0
+  canvas.height = 0
+  return new Uint8Array(await blob.arrayBuffer())
+}
+
+async function renderPageNumberBadgePng(
+  config: PageNumberConfig,
+  text: string
+): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  const fontSizePageUnits = Math.max(10, config.fontSize * 2)
+  const scale = 3
+  const probe = document.createElement('canvas')
+  const pCtx = probe.getContext('2d')
+  if (!pCtx) throw new Error('캔버스를 사용할 수 없습니다.')
+  pCtx.font = `500 ${fontSizePageUnits * scale}px ${fontStack('Malgun Gothic')}`
+  const measuredW = pCtx.measureText(text).width / scale
+  const padX = 6
+  const padY = 4
+  const boxW = Math.max(16, Math.ceil(measuredW + padX * 2))
+  const boxH = Math.max(14, Math.ceil(fontSizePageUnits * 1.35 + padY * 2))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(boxW * scale))
+  canvas.height = Math.max(1, Math.round(boxH * scale))
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('캔버스를 사용할 수 없습니다.')
+  ctx.font = `500 ${fontSizePageUnits * scale}px ${fontStack('Malgun Gothic')}`
+  ctx.fillStyle = config.color || '#334155'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2)
+
+  const blob = await canvasToBlob(canvas, 'image/png')
+  canvas.width = 0
+  canvas.height = 0
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), width: boxW, height: boxH }
+}
+
+function drawShapeOnPdfPage(
+  pdfPage: PDFPage,
+  overlay: ShapeOverlay,
+  page: PageItem,
+  box: PdfBox,
+  totalRot: QuarterTurn
+): void {
+  const viewW = totalRot === 90 || totalRot === 270 ? box.height : box.width
+  const ptScale = viewW / Math.max(1, page.width)
+  const color = parseCssColor(overlay.color || '#facc15')
+  const thickness = Math.max(0.75, (overlay.strokeWidth || 3) * ptScale)
+
+  if (overlay.kind === 'highlight') {
+    const rect = mapVisualRectToPdf(
+      overlay.x,
+      overlay.y,
+      overlay.width,
+      overlay.height,
+      page.width,
+      page.height,
+      box,
+      totalRot
+    )
+    pdfPage.drawRectangle({
+      ...rect,
+      color,
+      opacity: overlay.opacity ?? 0.35
+    })
+    return
+  }
+
+  if (overlay.kind === 'rect') {
+    const inset = (overlay.strokeWidth || 3) / 2
+    const rect = mapVisualRectToPdf(
+      overlay.x + inset,
+      overlay.y + inset,
+      Math.max(1, overlay.width - inset * 2),
+      Math.max(1, overlay.height - inset * 2),
+      page.width,
+      page.height,
+      box,
+      totalRot
+    )
+    pdfPage.drawRectangle({
+      ...rect,
+      borderColor: color,
+      borderWidth: thickness,
+      borderOpacity: overlay.opacity ?? 1
+    })
+    return
+  }
+
+  const vx1 = overlay.x + (overlay.x1 ?? 0) * overlay.width
+  const vy1 = overlay.y + (overlay.y1 ?? 0.5) * overlay.height
+  const vx2 = overlay.x + (overlay.x2 ?? 1) * overlay.width
+  const vy2 = overlay.y + (overlay.y2 ?? 0.5) * overlay.height
+  const start = mapVisualPointToPdf(vx1, vy1, page.width, page.height, box, totalRot)
+  const end = mapVisualPointToPdf(vx2, vy2, page.width, page.height, box, totalRot)
+  const opacity = overlay.opacity ?? 1
+
+  pdfPage.drawLine({
+    start,
+    end,
+    thickness,
+    color,
+    opacity,
+    lineCap: LineCapStyle.Round
+  })
+
+  if (overlay.kind === 'arrow') {
+    const angle = Math.atan2(vy2 - vy1, vx2 - vx1)
+    const headLen = Math.max(
+      (overlay.strokeWidth || 3) * 3.4,
+      Math.min(28, Math.hypot(vx2 - vx1, vy2 - vy1) * 0.35)
+    )
+    const spread = Math.PI / 6
+    const h1 = mapVisualPointToPdf(
+      vx2 - headLen * Math.cos(angle - spread),
+      vy2 - headLen * Math.sin(angle - spread),
+      page.width,
+      page.height,
+      box,
+      totalRot
+    )
+    const h2 = mapVisualPointToPdf(
+      vx2 - headLen * Math.cos(angle + spread),
+      vy2 - headLen * Math.sin(angle + spread),
+      page.width,
+      page.height,
+      box,
+      totalRot
+    )
+    pdfPage.drawLine({ start: h1, end, thickness, color, opacity, lineCap: LineCapStyle.Round })
+    pdfPage.drawLine({ start: h2, end, thickness, color, opacity, lineCap: LineCapStyle.Round })
+  }
+}
+
+function drawSymbolOnPdfPage(
+  pdfPage: PDFPage,
+  overlay: SymbolOverlay,
+  page: PageItem,
+  box: PdfBox,
+  totalRot: QuarterTurn
+): void {
+  const viewW = totalRot === 90 || totalRot === 270 ? box.height : box.width
+  const viewH = totalRot === 90 || totalRot === 270 ? box.width : box.height
+  const sx = viewW / Math.max(1, page.width)
+  const sy = viewH / Math.max(1, page.height)
+  const swPage = overlay.strokeWidth ?? Math.max(2, Math.min(overlay.width, overlay.height) * 0.11)
+  const thickness = Math.max(0.9, swPage * sx)
+  const color = parseCssColor(overlay.color || '#111827')
+
+  const pt = (fx: number, fy: number) =>
+    mapVisualPointToPdf(
+      overlay.x + overlay.width * fx,
+      overlay.y + overlay.height * fy,
+      page.width,
+      page.height,
+      box,
+      totalRot
+    )
+
+  if (overlay.symbol === 'check') {
+    const p1 = pt(0.16, 0.54)
+    const p2 = pt(0.42, 0.8)
+    const p3 = pt(0.84, 0.22)
+    pdfPage.drawLine({ start: p1, end: p2, thickness, color, lineCap: LineCapStyle.Round })
+    pdfPage.drawLine({ start: p2, end: p3, thickness, color, lineCap: LineCapStyle.Round })
+  } else if (overlay.symbol === 'circle') {
+    const center = pt(0.5, 0.5)
+    const rx = Math.max(1, ((overlay.width - swPage * 1.4) / 2) * sx)
+    const ry = Math.max(1, ((overlay.height - swPage * 1.4) / 2) * sy)
+    const xScale = totalRot === 90 || totalRot === 270 ? ry : rx
+    const yScale = totalRot === 90 || totalRot === 270 ? rx : ry
+    pdfPage.drawEllipse({
+      x: center.x,
+      y: center.y,
+      xScale,
+      yScale,
+      borderColor: color,
+      borderWidth: thickness
+    })
+  } else {
+    pdfPage.drawLine({ start: pt(0.2, 0.2), end: pt(0.8, 0.8), thickness, color, lineCap: LineCapStyle.Round })
+    pdfPage.drawLine({ start: pt(0.8, 0.2), end: pt(0.2, 0.8), thickness, color, lineCap: LineCapStyle.Round })
+  }
+}
+
 async function drawOverlaysOnPdfPage(
   out: PDFDocument,
   pdfPage: PDFPage,
   page: PageItem,
   totalRot: QuarterTurn,
-  imageCache: Map<string, PDFImage>
+  imageCache: Map<string, PDFImage>,
+  pageNumberConfig?: PageNumberConfig,
+  pageNumberText?: string | null
 ): Promise<boolean> {
   const box = getVisiblePdfBox(pdfPage)
   if (!box) return false
@@ -442,6 +952,16 @@ async function drawOverlaysOnPdfPage(
         ...rect,
         color: parseCssColor(overlay.color || '#ffffff')
       })
+      continue
+    }
+
+    if (overlay.type === 'shape') {
+      drawShapeOnPdfPage(pdfPage, overlay, page, box, totalRot)
+      continue
+    }
+
+    if (overlay.type === 'symbol') {
+      drawSymbolOnPdfPage(pdfPage, overlay, page, box, totalRot)
       continue
     }
 
@@ -477,6 +997,32 @@ async function drawOverlaysOnPdfPage(
     pdfPage.drawImage(embedded, rect)
   }
 
+  if (page.watermark?.text.trim()) {
+    const wmBytes = await renderWatermarkPng(page.watermark, page.width, page.height)
+    if (wmBytes) {
+      const embedded = await out.embedPng(wmBytes)
+      const rect = mapVisualRectToPdf(0, 0, page.width, page.height, page.width, page.height, box, totalRot)
+      pdfPage.drawImage(embedded, rect)
+    }
+  }
+
+  if (pageNumberConfig && pageNumberText) {
+    const badge = await renderPageNumberBadgePng(pageNumberConfig, pageNumberText)
+    const embedded = await out.embedPng(badge.bytes)
+    let rx = (page.width - badge.width) / 2
+    let ry = page.height - PAGE_NUM_MARGIN_Y - badge.height
+    if (pageNumberConfig.position === 'bottom-right') {
+      rx = page.width - PAGE_NUM_MARGIN_X - badge.width
+    } else if (pageNumberConfig.position === 'bottom-left') {
+      rx = PAGE_NUM_MARGIN_X
+    } else if (pageNumberConfig.position === 'top-right') {
+      rx = page.width - PAGE_NUM_MARGIN_X - badge.width
+      ry = PAGE_NUM_MARGIN_Y
+    }
+    const rect = mapVisualRectToPdf(rx, ry, badge.width, badge.height, page.width, page.height, box, totalRot)
+    pdfPage.drawImage(embedded, rect)
+  }
+
   return true
 }
 
@@ -484,16 +1030,25 @@ async function drawOverlaysOnPdfPage(
  * Preserves original PDF vector pages (keeping vectors, fonts, searchable text and tiny file sizes)
  * for both untouched and edited PDF-origin pages by drawing overlays directly onto copied PDF pages.
  * Falls back cleanly to full-page rasterization for image-origin pages, encrypted/unusual source PDFs,
- * or when the combined result exceeds MAX_PDF_BYTES.
+ * or when the combined result exceeds the requested byte limit.
  */
-async function tryHybridPdf(pages: PageItem[]): Promise<PdfExportResult | null> {
+async function tryHybridPdf(
+  pages: PageItem[],
+  limitBytes: number,
+  pageNumbers?: PageNumberConfig
+): Promise<PdfExportResult | null> {
   const hasCopyable = pages.some((page) => Boolean(pdfPageSource(page.imageUrl)))
   if (!hasCopyable) return null
   try {
     const out = await PDFDocument.create()
     const loaded = new Map<PdfSource, PDFDocument | null>()
     const imageCache = new Map<string, PDFImage>()
-    for (const page of pages) {
+    for (let index = 0; index < pages.length; index += 1) {
+      const page = pages[index]
+      const pageNumberText = pageNumbers ? formatPageNumberText(pageNumbers, index, pages.length) : null
+      const hasEdits =
+        page.overlays.length > 0 || Boolean(page.watermark?.text.trim()) || Boolean(pageNumberText)
+
       const src = pdfPageSource(page.imageUrl)
       if (src) {
         let srcDoc = loaded.get(src.source)
@@ -510,7 +1065,7 @@ async function tryHybridPdf(pages: PageItem[]): Promise<PdfExportResult | null> 
           const [copied] = await out.copyPages(srcDoc, [src.pageNumber - 1])
           const currentRot = copied.getRotation().angle
           const nextRot = currentRot + (src.rotation || 0)
-          if (page.overlays.length === 0) {
+          if (!hasEdits) {
             if (src.rotation) copied.setRotation(degrees(((nextRot % 360) + 360) % 360))
             out.addPage(copied)
             continue
@@ -519,7 +1074,15 @@ async function tryHybridPdf(pages: PageItem[]): Promise<PdfExportResult | null> 
           if (totalRot !== null) {
             try {
               if (src.rotation) copied.setRotation(degrees(totalRot))
-              const drew = await drawOverlaysOnPdfPage(out, copied, page, totalRot, imageCache)
+              const drew = await drawOverlaysOnPdfPage(
+                out,
+                copied,
+                page,
+                totalRot,
+                imageCache,
+                pageNumbers,
+                pageNumberText
+              )
               if (drew) {
                 out.addPage(copied)
                 continue
@@ -530,7 +1093,11 @@ async function tryHybridPdf(pages: PageItem[]): Promise<PdfExportResult | null> 
           }
         }
       }
-      const canvas = await renderPageCanvas(page, EDGE_STEPS[0])
+      const canvas = await renderPageCanvas(
+        page,
+        EDGE_STEPS[0],
+        pageNumbers ? { pageNumbers, pageIndex: index, totalPages: pages.length } : undefined
+      )
       const blob = await canvasToBlob(canvas, 'image/jpeg', QUALITY_HIGH)
       canvas.width = 0
       canvas.height = 0
@@ -542,35 +1109,62 @@ async function tryHybridPdf(pages: PageItem[]): Promise<PdfExportResult | null> 
       pdfPage.drawImage(image, { x: 0, y: 0, width, height })
     }
     const saved = await out.save()
-    return asResult(copyPdfBytes(saved))
+    return asResult(copyPdfBytes(saved), limitBytes)
   } catch {
     return null
   }
 }
 
-export async function pagesToPdf(
-  pages: PageItem[],
+async function maybeEncryptResult(
+  result: PdfExportResult,
+  password: string | undefined,
+  limitBytes: number,
   onProgress?: (message: string) => void
 ): Promise<PdfExportResult> {
+  const trimmed = password?.trim()
+  if (!trimmed) return result
+  const api = window.api as ExtendedApi | undefined
+  if (!api?.encryptPdf) {
+    throw new Error('PDF 암호화 기능을 사용할 수 없습니다.')
+  }
+  onProgress?.('PDF에 비밀번호를 설정하는 중')
+  const encrypted = await api.encryptPdf(result.data, trimmed)
+  return asResult(encrypted, limitBytes)
+}
+
+export async function pagesToPdf(
+  pages: PageItem[],
+  onProgress?: (message: string) => void,
+  opts?: PdfExportOptions
+): Promise<PdfExportResult> {
+  const limitBytes = opts?.maxBytes ?? MAX_PDF_BYTES
+  const pageNumbers = opts?.pageNumbers
+  const limitLabel = Number.isFinite(limitBytes) ? formatMb(limitBytes) : ''
   let smallest: PdfExportResult | null = null
 
   onProgress?.('PDF를 만드는 중')
-  const hybrid = await tryHybridPdf(pages)
+  const hybrid = await tryHybridPdf(pages, limitBytes, pageNumbers)
   if (hybrid) {
     smallest = smallerResult(smallest, hybrid)
-    if (hybrid.withinLimit) return hybrid
+    if (hybrid.withinLimit) {
+      return maybeEncryptResult(hybrid, opts?.password, limitBytes, onProgress)
+    }
   }
 
   for (const [edgeIndex, maxEdge] of EDGE_STEPS.entries()) {
-    onProgress?.(edgeIndex === 0 ? 'PDF를 만드는 중' : '용량을 20MB 이하로 맞추는 중')
+    onProgress?.(
+      edgeIndex === 0 || !limitLabel ? 'PDF를 만드는 중' : `용량을 ${limitLabel} 이하로 맞추는 중`
+    )
 
-    const high = asResult(await pdfFromPages(pages, maxEdge, QUALITY_HIGH))
+    const high = asResult(await pdfFromPages(pages, maxEdge, QUALITY_HIGH, pageNumbers), limitBytes)
     smallest = smallerResult(smallest, high)
-    if (high.withinLimit) return high
+    if (high.withinLimit) {
+      return maybeEncryptResult(high, opts?.password, limitBytes, onProgress)
+    }
 
     // Lower resolution with clean JPEG reads better than full resolution with heavy JPEG artifacts.
     const floor = edgeIndex === EDGE_STEPS.length - 1 ? QUALITY_MIN : QUALITY_FLOOR
-    const low = asResult(await pdfFromPages(pages, maxEdge, floor))
+    const low = asResult(await pdfFromPages(pages, maxEdge, floor, pageNumbers), limitBytes)
     smallest = smallerResult(smallest, low)
     if (!low.withinLimit) continue
 
@@ -580,8 +1174,8 @@ export async function pagesToPdf(
     for (let i = 0; i < 6; i++) {
       const mid = Math.round(((lo + hi) / 2) * 100) / 100
       if (mid <= lo + 0.01 || mid >= hi - 0.01) break
-      onProgress?.('용량을 20MB 이하로 맞추는 중')
-      const trial = asResult(await pdfFromPages(pages, maxEdge, mid))
+      onProgress?.(`용량을 ${limitLabel} 이하로 맞추는 중`)
+      const trial = asResult(await pdfFromPages(pages, maxEdge, mid, pageNumbers), limitBytes)
       if (trial.withinLimit) {
         bestFit = trial
         lo = mid
@@ -590,22 +1184,86 @@ export async function pagesToPdf(
         hi = mid
       }
     }
-    return bestFit
+    return maybeEncryptResult(bestFit, opts?.password, limitBytes, onProgress)
   }
 
-  return smallest ?? { data: new ArrayBuffer(0), bytes: 0, withinLimit: true }
+  const finalResult = smallest ?? { data: new ArrayBuffer(0), bytes: 0, withinLimit: true }
+  return maybeEncryptResult(finalResult, opts?.password, limitBytes, onProgress)
+}
+
+function isContiguous(indices: number[]): boolean {
+  for (let i = 1; i < indices.length; i += 1) {
+    if (indices[i] !== indices[i - 1] + 1) return false
+  }
+  return true
+}
+
+export async function splitPagesToPdfs(
+  pages: PageItem[],
+  groups: number[][],
+  baseName: string,
+  onProgress?: (message: string) => void,
+  pageNumbers?: PageNumberConfig
+): Promise<{ name: string; data: ArrayBuffer }[]> {
+  const stem = fileStem(baseName)
+  const validGroups = groups
+    .map((group) => group.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < pages.length))
+    .filter((group) => group.length > 0)
+
+  const pad = String(Math.max(1, pages.length)).length
+  const usedNames = new Set<string>()
+  const out: { name: string; data: ArrayBuffer }[] = []
+
+  for (let i = 0; i < validGroups.length; i += 1) {
+    const indices = validGroups[i]
+    const groupPages = indices.map((idx) => pages[idx])
+    onProgress?.(`PDF 분할 중 (${i + 1}/${validGroups.length})`)
+    const result = await pagesToPdf(groupPages, undefined, {
+      maxBytes: Infinity,
+      pageNumbers
+    })
+
+    let candidate: string
+    if (indices.length === 1) {
+      candidate = `${stem}_${String(indices[0] + 1).padStart(pad, '0')}.pdf`
+    } else if (isContiguous(indices)) {
+      const a = String(indices[0] + 1).padStart(pad, '0')
+      const b = String(indices[indices.length - 1] + 1).padStart(pad, '0')
+      candidate = `${stem}_${a}-${b}.pdf`
+    } else {
+      candidate = `${stem}_part${String(i + 1).padStart(2, '0')}.pdf`
+    }
+
+    if (usedNames.has(candidate)) {
+      let n = 2
+      const base = candidate.replace(/\.pdf$/i, '')
+      while (usedNames.has(`${base}_${n}.pdf`)) n += 1
+      candidate = `${base}_${n}.pdf`
+    }
+    usedNames.add(candidate)
+    out.push({ name: candidate, data: result.data })
+  }
+
+  return out
 }
 
 export async function pagesToImages(
   pages: PageItem[],
-  format: ImageSaveFormat = 'jpeg'
+  format: ImageSaveFormat = 'jpeg',
+  pageNumbers?: PageNumberConfig
 ): Promise<{ name: string; data: ArrayBuffer }[]> {
   const ext = format === 'png' ? '.png' : '.jpg'
   const files: { name: string; data: ArrayBuffer }[] = []
   const pad = String(pages.length).length
 
   for (const [index, page] of pages.entries()) {
-    const blob = await flattenPage(page, IMAGE_QUALITY, IMAGE_MAX_EDGE, format)
+    const blob = await flattenPage(
+      page,
+      IMAGE_QUALITY,
+      IMAGE_MAX_EDGE,
+      format,
+      pageNumbers ? { pageNumbers, pageIndex: index, totalPages: pages.length } : undefined
+    )
     const bytes = new Uint8Array(await blob.arrayBuffer())
     const data = new ArrayBuffer(bytes.byteLength)
     new Uint8Array(data).set(bytes)
@@ -624,8 +1282,12 @@ const PRINT_JPEG_QUALITY = 0.94
 
 export type PrintOrientation = 'auto' | 'portrait' | 'landscape'
 
-export async function renderPrintPreviewUrl(page: PageItem, maxEdge = 1100): Promise<string> {
-  const canvas = await renderPageCanvas(page, maxEdge)
+export async function renderPrintPreviewUrl(
+  page: PageItem,
+  maxEdge = 1100,
+  renderOpts?: PageRenderOptions
+): Promise<string> {
+  const canvas = await renderPageCanvas(page, maxEdge, renderOpts)
   try {
     const blob = await canvasToBlob(canvas, 'image/jpeg', 0.88)
     return URL.createObjectURL(blob)
@@ -638,14 +1300,16 @@ export async function renderPrintPreviewUrl(page: PageItem, maxEdge = 1100): Pro
 export async function pagesToPrintPages(
   pages: PageItem[],
   onProgress?: (message: string) => void,
-  orientation: PrintOrientation = 'auto'
+  orientation: PrintOrientation = 'auto',
+  pageNumbers?: PageNumberConfig
 ): Promise<{ data: ArrayBuffer; landscape: boolean }[]> {
   const out: { data: ArrayBuffer; landscape: boolean }[] = []
   for (const [index, page] of pages.entries()) {
     onProgress?.(pages.length > 1 ? `인쇄 준비 중 (${index + 1}/${pages.length})` : '인쇄 준비 중')
     const landscape =
       orientation === 'landscape' ? true : orientation === 'portrait' ? false : page.width > page.height
-    if (page.overlays.length === 0) {
+    const pageNumberText = pageNumbers ? formatPageNumberText(pageNumbers, index, pages.length) : null
+    if (page.overlays.length === 0 && !page.watermark?.text.trim() && !pageNumberText) {
       try {
         const blob = await (await fetch(page.imageUrl)).blob()
         if (blob.type === 'image/jpeg') {
@@ -657,7 +1321,13 @@ export async function pagesToPrintPages(
         /* fall back to canvas flatten */
       }
     }
-    const blob = await flattenPage(page, PRINT_JPEG_QUALITY, PRINT_MAX_EDGE, 'jpeg')
+    const blob = await flattenPage(
+      page,
+      PRINT_JPEG_QUALITY,
+      PRINT_MAX_EDGE,
+      'jpeg',
+      pageNumbers ? { pageNumbers, pageIndex: index, totalPages: pages.length } : undefined
+    )
     const data = await blob.arrayBuffer()
     out.push({ data, landscape })
   }

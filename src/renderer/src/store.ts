@@ -1,5 +1,19 @@
 import { create } from 'zustand'
-import type { DocType, OcrWord, OpenDocument, Overlay, PageItem, TextOverlay, Tool } from './types'
+import type {
+  DocType,
+  OcrWord,
+  OpenDocument,
+  Overlay,
+  PageItem,
+  PageNumberConfig,
+  PdfOutlineItem,
+  PiiKind,
+  ShapeKind,
+  SymbolKind,
+  TextOverlay,
+  Tool,
+  WatermarkConfig
+} from './types'
 import { matchFont } from './lib/fontMatch'
 import { matchedStyles, wordRuns } from './lib/textMatch'
 import { fileLabel, filesToPageGroups, isPdfFile, savedPdfPathOf, streamPdfPages, type PageGroup } from './lib/files'
@@ -13,6 +27,7 @@ import {
   pagesToImages,
   pagesToPdf,
   pagesToPrintPages,
+  splitPagesToPdfs,
   type ImageSaveFormat,
   type PdfExportResult,
   type PrintOrientation
@@ -21,7 +36,7 @@ import { pagesToDocx } from './lib/wordExport'
 import { joinWords, sortReadingOrder } from './lib/ocrSelect'
 import { redactPlan } from './lib/redact'
 import { scheduleRecoverySave } from './lib/recovery'
-import { makeRrnMaskOverlays } from './lib/rrnMask'
+import { makePiiMaskOverlays, wordsInsideRects } from './lib/piiMask'
 import { findHits, type SearchHit } from './lib/search'
 import { OCR_REVISION } from './lib/placeNames'
 import { lastFontFamily, measureTextWidth, overlayBaseline, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from './lib/textMetrics'
@@ -67,6 +82,22 @@ interface AppState {
   exportSelectedPagesPdf: (ids: string[]) => Promise<void>
   maskColor: '#111111' | '#ffffff'
   setMaskColor: (color: '#111111' | '#ffffff') => void
+  symbolKind: SymbolKind
+  setSymbolKind: (kind: SymbolKind) => void
+  shapeKind: Exclude<ShapeKind, 'highlight'>
+  setShapeKind: (kind: Exclude<ShapeKind, 'highlight'>) => void
+  annotColor: string
+  setAnnotColor: (color: string) => void
+  highlightColor: string
+  setHighlightColor: (color: string) => void
+  strokeWidth: number
+  setStrokeWidth: (width: number) => void
+  piiKinds: PiiKind[]
+  togglePiiKind: (kind: PiiKind) => void
+  setWatermark: (config: WatermarkConfig | undefined, scope: 'current' | 'all') => void
+  setPageNumbers: (config: PageNumberConfig | undefined) => void
+  replacePageImage: (pageId: string, next: { url: string; width: number; height: number }, toastMsg?: string) => void
+  maskPii: (opts?: { kinds?: PiiKind[]; scope?: 'current' | 'all'; color?: string }) => Promise<number>
   maskRrnNumbers: (opts?: { allPages?: boolean; color?: string }) => Promise<number>
   replaceAllSearchHits: (replacement: string) => Promise<number>
   copyPageText: () => Promise<string>
@@ -88,6 +119,8 @@ interface AppState {
   clearRedactRequest: () => void
   ensureOcr: (pageId: string) => Promise<PageItem | null>
   exportPdf: (opts?: { selectedOnly?: boolean }) => Promise<void>
+  exportPdfAdvanced: (opts: { maxBytes: number; password?: string }) => Promise<void>
+  splitPdf: (groups: number[][]) => Promise<void>
   saveDocument: () => Promise<boolean>
   saveDocumentAs: () => Promise<boolean>
   exportPdfAll: () => Promise<void>
@@ -119,6 +152,7 @@ interface AppState {
 
 interface HistorySnapshot {
   pages: PageItem[]
+  pageNumbers?: PageNumberConfig
   selectedId: string | null
   selectedOverlayId: string | null
 }
@@ -142,7 +176,9 @@ async function saveActiveDocument(
     doc.savedPath || (doc.name.toLowerCase().endsWith('.pdf') ? doc.name : `${fileStem(doc.name)}.pdf`)
   apply({ busy: true, status: 'PDF를 만드는 중' })
   try {
-    const exported = await pagesToPdf(doc.pages, (status) => apply({ status }))
+    const exported = await pagesToPdf(doc.pages, (status) => apply({ status }), {
+      pageNumbers: doc.pageNumbers
+    })
     const result = await window.api.savePdf(
       exported.data,
       defaultName,
@@ -186,6 +222,7 @@ function clonePages(pages: PageItem[]): PageItem[] {
   return pages.map((page) => ({
     ...page,
     overlays: page.overlays.map((overlay) => ({ ...overlay })),
+    watermark: page.watermark ? { ...page.watermark } : undefined,
     ocrWords: page.ocrWords?.map((word) => ({ ...word }))
   }))
 }
@@ -319,6 +356,7 @@ function pushHistory(kind: string, coalesce = false): HistorySnapshot | null {
   if (coalesce && historyKindByDoc.get(docId) === kind && stack.length > 0) return stack[stack.length - 1]
   const snapshot: HistorySnapshot = {
     pages: clonePages(doc.pages),
+    pageNumbers: doc.pageNumbers ? { ...doc.pageNumbers } : undefined,
     selectedId: state.selectedId,
     selectedOverlayId: state.selectedOverlayId
   }
@@ -430,6 +468,23 @@ export const useStore = create<AppState>((set, get) => {
     canRedo: false,
     maskColor: '#111111',
     setMaskColor: (maskColor) => set({ maskColor }),
+    symbolKind: 'check',
+    setSymbolKind: (symbolKind) => set({ symbolKind }),
+    shapeKind: 'rect',
+    setShapeKind: (shapeKind) => set({ shapeKind }),
+    annotColor: '#dc2626',
+    setAnnotColor: (annotColor) => set({ annotColor }),
+    highlightColor: '#fde047',
+    setHighlightColor: (highlightColor) => set({ highlightColor }),
+    strokeWidth: 3,
+    setStrokeWidth: (strokeWidth) => set({ strokeWidth }),
+    piiKinds: ['rrn'],
+    togglePiiKind: (kind) =>
+      set((state) => ({
+        piiKinds: state.piiKinds.includes(kind)
+          ? state.piiKinds.filter((item) => item !== kind)
+          : [...state.piiKinds, kind]
+      })),
 
     zoomIn: () => set({ zoom: Math.min(4, Math.round(get().zoom * 1.25 * 100) / 100) }),
     zoomOut: () => set({ zoom: Math.max(0.25, Math.round((get().zoom / 1.25) * 100) / 100) }),
@@ -444,6 +499,7 @@ export const useStore = create<AppState>((set, get) => {
         set({ busy: true, status: `${file.name} PDF를 읽는 중` })
         const abort = new AbortController()
         let docId: string | null = null
+        let streamedOutline: PdfOutlineItem[] | undefined
         try {
           const result = await streamPdfPages(
             file,
@@ -458,7 +514,8 @@ export const useStore = create<AppState>((set, get) => {
                   pages: [page],
                   selectedId: page.id,
                   selectedOverlayId: null,
-                  savedPath: savedPdfPathOf(file)
+                  savedPath: savedPdfPathOf(file),
+                  ...(streamedOutline ? { outline: streamedOutline } : {})
                 }
                 docId = doc.id
                 apply({
@@ -489,8 +546,27 @@ export const useStore = create<AppState>((set, get) => {
               applySearch()
               void pumpBackgroundOcr()
             },
-            abort.signal
+            abort.signal,
+            (items) => {
+              if (items.length === 0) return
+              streamedOutline = items
+              const targetId = docId
+              if (!targetId) return
+              apply((state) => ({
+                documents: state.documents.map((doc) =>
+                  doc.id === targetId ? { ...doc, outline: items } : doc
+                )
+              }))
+            }
           )
+          if (result.outline?.length && docId) {
+            const targetId = docId
+            apply((state) => ({
+              documents: state.documents.map((doc) =>
+                doc.id === targetId ? { ...doc, outline: result.outline } : doc
+              )
+            }))
+          }
           if (result.skippedPassword) {
             set({ toast: `${file.name} 비밀번호 입력을 취소했습니다.` })
           }
@@ -512,7 +588,11 @@ export const useStore = create<AppState>((set, get) => {
         const id = previews.get(file)
         if (id) {
           apply((state) => ({
-            documents: state.documents.map((doc) => (doc.id === id ? { ...doc, pages: group.pages } : doc))
+            documents: state.documents.map((doc) =>
+              doc.id === id
+                ? { ...doc, pages: group.pages, ...(group.outline ? { outline: group.outline } : {}) }
+                : doc
+            )
           }))
           return
         }
@@ -521,7 +601,8 @@ export const useStore = create<AppState>((set, get) => {
           name: group.name,
           pages: group.pages,
           selectedId: group.pages[0]?.id ?? null,
-          selectedOverlayId: null
+          selectedOverlayId: null,
+          ...(group.outline ? { outline: group.outline } : {})
         }
         previews.set(file, doc.id)
         apply({
@@ -620,7 +701,8 @@ export const useStore = create<AppState>((set, get) => {
             pages: group.pages,
             selectedId: group.pages[0]?.id ?? null,
             selectedOverlayId: null,
-            savedPath: group.savedPath
+            savedPath: group.savedPath,
+            ...(group.outline ? { outline: group.outline } : {})
           }))
           const last = newDocs[newDocs.length - 1]
           const previewIds = new Set(previews.values())
@@ -905,12 +987,15 @@ export const useStore = create<AppState>((set, get) => {
 
     exportSelectedPagesPdf: async (ids) => {
       const wanted = new Set(ids)
-      const { pages } = get()
+      const { pages, documents, activeDocId } = get()
       const target = pages.filter((page) => wanted.has(page.id))
       if (target.length === 0) return
+      const activeDoc = documents.find((doc) => doc.id === activeDocId)
       set({ busy: true, status: '선택한 페이지로 PDF를 만드는 중' })
       try {
-        const exported = await pagesToPdf(target, (status) => set({ status }))
+        const exported = await pagesToPdf(target, (status) => set({ status }), {
+          pageNumbers: activeDoc?.pageNumbers
+        })
         const defaultName = `${fileStem(target[0].sourceName)}-추출-${target.length}장.pdf`
         const result = await window.api.savePdf(exported.data, defaultName, undefined, '선택 페이지 PDF 추출')
         if (result.saved) set({ toast: pdfSavedToast(exported, `${target.length}장을 PDF로 추출했습니다.`) })
@@ -921,33 +1006,93 @@ export const useStore = create<AppState>((set, get) => {
       }
     },
 
-    maskRrnNumbers: async (opts) => {
-      const { pages, selectedId, maskColor } = get()
+    setWatermark: (config, scope) => {
+      const { activeDocId, selectedId } = get()
+      if (!activeDocId) return
+      pushHistory('watermark')
+      const nextConfig = config ? { ...config } : undefined
+      apply((state) => ({
+        documents: state.documents.map((doc) =>
+          doc.id === activeDocId
+            ? {
+                ...doc,
+                pages: doc.pages.map((page) =>
+                  scope === 'all' || page.id === selectedId
+                    ? { ...page, watermark: nextConfig ? { ...nextConfig } : undefined }
+                    : page
+                )
+              }
+            : doc
+        ),
+        toast: nextConfig ? '워터마크를 적용했습니다.' : '워터마크를 제거했습니다.'
+      }))
+    },
+
+    setPageNumbers: (config) => {
+      const { activeDocId } = get()
+      if (!activeDocId) return
+      pushHistory('page-numbers')
+      const nextConfig = config ? { ...config } : undefined
+      apply((state) => ({
+        documents: state.documents.map((doc) =>
+          doc.id === activeDocId ? { ...doc, pageNumbers: nextConfig } : doc
+        ),
+        toast: nextConfig ? '페이지 번호를 적용했습니다.' : '페이지 번호를 제거했습니다.'
+      }))
+    },
+
+    replacePageImage: (pageId, next, toastMsg) => {
+      const page = findPage(get().documents, pageId)
+      if (!page) return
+      pushHistory(`replace-image:${pageId}`)
+      forgetPdfPage(next.url)
+      apply((state) => ({
+        documents: mapPage(state.documents, pageId, (item) => ({
+          ...item,
+          imageUrl: next.url,
+          width: next.width,
+          height: next.height,
+          ocrText: undefined,
+          ocrWords: undefined,
+          ocrSource: undefined,
+          ocrRevision: undefined,
+          ocrUserFixed: undefined
+        })),
+        toast: toastMsg ?? '스캔 보정을 적용했습니다.'
+      }))
+      applySearch()
+      void pumpBackgroundOcr()
+    },
+
+    maskPii: async (opts) => {
+      const { pages, selectedId, maskColor, piiKinds } = get()
+      const kinds = opts?.kinds ?? piiKinds
+      if (kinds.length === 0) return 0
       const color = opts?.color ?? maskColor
-      const targetIds = opts?.allPages
-        ? pages.map((page) => page.id)
-        : selectedId
-          ? [selectedId]
-          : []
+      const scope = opts?.scope ?? 'current'
+      const targetIds = scope === 'all' ? pages.map((page) => page.id) : selectedId ? [selectedId] : []
       if (targetIds.length === 0) return 0
-      set({ busy: true, status: '주민등록번호를 찾는 중' })
+      const rrnOnly = kinds.length === 1 && kinds[0] === 'rrn'
+      set({ busy: true, status: rrnOnly ? '주민등록번호를 찾는 중' : '개인정보를 찾는 중' })
       try {
         const additions = new Map<string, Overlay[]>()
         let totalCount = 0
         for (const pageId of targetIds) {
           const ready = await get().ensureOcr(pageId)
           if (!ready?.ocrWords?.length) continue
-          const masks = makeRrnMaskOverlays(ready.ocrWords, ready.width, ready.height, color)
+          const masks = makePiiMaskOverlays(ready.ocrWords, kinds, ready.width, ready.height, color)
           if (masks.length > 0) {
             additions.set(pageId, masks)
             totalCount += masks.length
           }
         }
         if (totalCount === 0) {
-          set({ toast: '가릴 주민등록번호를 찾지 못했습니다.' })
+          set({
+            toast: rrnOnly ? '가릴 주민등록번호를 찾지 못했습니다.' : '가릴 개인정보를 찾지 못했습니다.'
+          })
           return 0
         }
-        pushHistory('mask-rrn')
+        pushHistory('mask-pii')
         apply((state) => ({
           documents: state.documents.map((doc) =>
             doc.id === state.activeDocId
@@ -955,17 +1100,31 @@ export const useStore = create<AppState>((set, get) => {
                   ...doc,
                   pages: doc.pages.map((page) => {
                     const extra = additions.get(page.id)
-                    return extra ? { ...page, overlays: [...page.overlays, ...extra] } : page
+                    if (!extra) return page
+                    const covered = page.ocrWords?.length ? wordsInsideRects(page.ocrWords, extra) : []
+                    const stripped = covered.length > 0 ? withoutWords(page, covered) : page
+                    return { ...stripped, overlays: [...stripped.overlays, ...extra] }
                   })
                 }
               : doc
           ),
-          toast: `주민등록번호 뒷자리 ${totalCount}건을 가렸습니다.`
+          toast: rrnOnly
+            ? `주민등록번호 뒷자리 ${totalCount}건을 가렸습니다.`
+            : `개인정보 ${totalCount}건을 가렸습니다.`
         }))
+        applySearch()
         return totalCount
       } finally {
         set({ busy: false, status: '' })
       }
+    },
+
+    maskRrnNumbers: async (opts) => {
+      return get().maskPii({
+        kinds: ['rrn'],
+        scope: opts?.allPages ? 'all' : 'current',
+        color: opts?.color
+      })
     },
 
     replaceAllSearchHits: async (replacement) => {
@@ -1097,11 +1256,16 @@ export const useStore = create<AppState>((set, get) => {
       if (overlays.length === 0) return
       pushHistory('add-overlay')
       const last = overlays[overlays.length - 1]
+      const maskRects = overlays.filter((overlay) => overlay.type === 'erase' && overlay.mask)
       apply((state) => ({
-        documents: mapPage(state.documents, pageId, (page) => ({
-          ...page,
-          overlays: [...page.overlays, ...overlays]
-        })),
+        documents: mapPage(state.documents, pageId, (page) => {
+          const covered = maskRects.length && page.ocrWords?.length ? wordsInsideRects(page.ocrWords, maskRects) : []
+          const nextPage = covered.length > 0 ? withoutWords(page, covered) : page
+          return {
+            ...nextPage,
+            overlays: [...nextPage.overlays, ...overlays]
+          }
+        }),
         selectedOverlayId: last.id
       }))
       applySearch()
@@ -1211,19 +1375,86 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     exportPdf: async (opts) => {
-      const { pages, selectedId, activeDocId } = get()
+      const { pages, selectedId, activeDocId, documents } = get()
       const target = opts?.selectedOnly ? pages.filter((page) => page.id === selectedId) : pages
       if (target.length === 0) return
+      const activeDoc = documents.find((doc) => doc.id === activeDocId)
       const wholeDoc = !opts?.selectedOnly && activeDocId
       set({ busy: true, status: 'PDF를 만드는 중' })
       try {
-        const exported = await pagesToPdf(target, (status) => set({ status }))
+        const exported = await pagesToPdf(target, (status) => set({ status }), {
+          pageNumbers: activeDoc?.pageNumbers
+        })
         const defaultName = target.length === 1 ? `${fileStem(target[0].sourceName)}.pdf` : undefined
         const result = await window.api.savePdf(exported.data, defaultName)
         if (result.saved && wholeDoc && result.path) markSaved(get, apply, wholeDoc, result.path)
         if (result.saved) set({ toast: pdfSavedToast(exported, 'PDF를 저장했습니다.') })
       } catch (error) {
         set({ toast: error instanceof Error ? error.message : '저장에 실패했습니다.' })
+      } finally {
+        set({ busy: false, status: '' })
+      }
+    },
+
+    exportPdfAdvanced: async (opts) => {
+      const { documents, activeDocId, busy } = get()
+      const doc = documents.find((item) => item.id === activeDocId)
+      if (!doc || doc.pages.length === 0 || busy) return
+      set({ busy: true, status: 'PDF를 만드는 중' })
+      try {
+        const exported = await pagesToPdf(doc.pages, (status) => set({ status }), {
+          maxBytes: opts.maxBytes,
+          password: opts.password,
+          pageNumbers: doc.pageNumbers
+        })
+        const defaultName = `${fileStem(doc.name)}.pdf`
+        const result = await window.api.savePdf(exported.data, defaultName, undefined, 'PDF 저장')
+        if (result.saved) {
+          const okMsg = opts.password?.trim()
+            ? '비밀번호가 설정된 PDF를 저장했습니다.'
+            : 'PDF를 저장했습니다.'
+          const toast =
+            exported.withinLimit || !Number.isFinite(opts.maxBytes)
+              ? okMsg
+              : `최소 설정으로도 ${formatMb(opts.maxBytes)}를 넘습니다 (${formatMb(exported.bytes)}). 가능한 한 작게 저장했습니다.`
+          set({ toast })
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '저장에 실패했습니다.'
+        set({ toast: message })
+        throw error
+      } finally {
+        set({ busy: false, status: '' })
+      }
+    },
+
+    splitPdf: async (groups) => {
+      const { documents, activeDocId, busy } = get()
+      const doc = documents.find((item) => item.id === activeDocId)
+      if (!doc || doc.pages.length === 0 || groups.length === 0 || busy) return
+      if (!window.api?.savePdfFiles) {
+        const err = new Error('PDF 분할 저장 기능을 사용할 수 없습니다.')
+        set({ toast: err.message })
+        throw err
+      }
+      set({ busy: true, status: 'PDF 분할 중' })
+      try {
+        const files = await splitPagesToPdfs(
+          doc.pages,
+          groups,
+          fileStem(doc.name),
+          (status) => set({ status }),
+          doc.pageNumbers
+        )
+        const result = await window.api.savePdfFiles(files, fileStem(doc.name))
+        if (result.saved) {
+          const count = result.count ?? files.length
+          set({ toast: `PDF ${count}개 파일로 분할 저장했습니다.` })
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'PDF 분할 저장에 실패했습니다.'
+        set({ toast: message })
+        throw error
       } finally {
         set({ busy: false, status: '' })
       }
@@ -1250,14 +1481,15 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     exportImages: async (opts) => {
-      const { pages, selectedId } = get()
+      const { pages, selectedId, documents, activeDocId } = get()
       const format = opts?.format ?? 'jpeg'
       const target = opts?.selectedOnly ? pages.filter((page) => page.id === selectedId) : pages
       if (target.length === 0) return
+      const activeDoc = documents.find((doc) => doc.id === activeDocId)
       const label = format === 'png' ? 'PNG' : 'JPG'
       set({ busy: true, status: `${label}를 만드는 중` })
       try {
-        const files = await pagesToImages(target, format)
+        const files = await pagesToImages(target, format, activeDoc?.pageNumbers)
         const defaultName =
           target.length === 1
             ? files[0]?.name
@@ -1329,7 +1561,12 @@ export const useStore = create<AppState>((set, get) => {
       const { orientation, ...printOptions } = opts?.options ?? {}
       set({ busy: true, status: '인쇄 준비 중' })
       try {
-        const prepared = await pagesToPrintPages(target, (status) => set({ status }), orientation ?? 'auto')
+        const prepared = await pagesToPrintPages(
+          target,
+          (status) => set({ status }),
+          orientation ?? 'auto',
+          doc?.pageNumbers
+        )
         set({ status: printOptions.useSystemDialog ? '인쇄 창을 여는 중' : '인쇄하는 중' })
         const result = await printPages(prepared, doc ? fileStem(doc.name) : 'DocuEdit', printOptions)
         if (result.printed) {
@@ -1407,6 +1644,7 @@ export const useStore = create<AppState>((set, get) => {
         const redoStack = redoByDoc.get(activeDocId) ?? []
         redoStack.push({
           pages: clonePages(previous),
+          pageNumbers: currentDoc.pageNumbers ? { ...currentDoc.pageNumbers } : undefined,
           selectedId,
           selectedOverlayId
         })
@@ -1419,6 +1657,7 @@ export const useStore = create<AppState>((set, get) => {
             ? {
                 ...doc,
                 pages: mergeLiveOcr(snapshot.pages, previous),
+                pageNumbers: snapshot.pageNumbers ? { ...snapshot.pageNumbers } : undefined,
                 selectedId: snapshot.selectedId,
                 selectedOverlayId: snapshot.selectedOverlayId
               }
@@ -1453,6 +1692,7 @@ export const useStore = create<AppState>((set, get) => {
         const undoStack = historyByDoc.get(activeDocId) ?? []
         undoStack.push({
           pages: clonePages(previous),
+          pageNumbers: currentDoc.pageNumbers ? { ...currentDoc.pageNumbers } : undefined,
           selectedId,
           selectedOverlayId
         })
@@ -1466,6 +1706,7 @@ export const useStore = create<AppState>((set, get) => {
                 ...doc,
                 dirty: true,
                 pages: mergeLiveOcr(snapshot.pages, previous),
+                pageNumbers: snapshot.pageNumbers ? { ...snapshot.pageNumbers } : undefined,
                 selectedId: snapshot.selectedId,
                 selectedOverlayId: snapshot.selectedOverlayId
               }

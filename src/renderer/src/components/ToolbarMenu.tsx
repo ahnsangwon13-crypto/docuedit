@@ -8,6 +8,7 @@ export type MenuEntry =
       shortcut?: string
       title?: string
       danger?: boolean
+      checked?: boolean
       disabled?: boolean
       onSelect: () => void
     }
@@ -18,6 +19,7 @@ interface ToolbarMenuProps {
   anchorRef: RefObject<HTMLElement | null>
   items: MenuEntry[]
   label: string
+  align?: 'left' | 'right'
   onClose: () => void
 }
 
@@ -27,9 +29,9 @@ function menuButtons(root: HTMLElement | null): HTMLButtonElement[] {
 }
 
 /** Dropdown anchored under a toolbar button; fixed-positioned because the toolbar clips overflow. */
-export function ToolbarMenu({ anchorRef, items, label, onClose }: ToolbarMenuProps) {
+export function ToolbarMenu({ anchorRef, items, label, align = 'right', onClose }: ToolbarMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null)
+  const [pos, setPos] = useState<{ top: number; left?: number; right?: number } | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -37,8 +39,12 @@ export function ToolbarMenu({ anchorRef, items, label, onClose }: ToolbarMenuPro
     const anchor = anchorRef.current
     if (!anchor) return
     const rect = anchor.getBoundingClientRect()
-    setPos({ top: Math.round(rect.bottom + 4), right: Math.max(4, Math.round(window.innerWidth - rect.right)) })
-  }, [anchorRef])
+    if (align === 'left') {
+      setPos({ top: Math.round(rect.bottom + 4), left: Math.max(4, Math.round(rect.left)) })
+    } else {
+      setPos({ top: Math.round(rect.bottom + 4), right: Math.max(4, Math.round(window.innerWidth - rect.right)) })
+    }
+  }, [anchorRef, align])
 
   useEffect(() => {
     if (pos) menuButtons(menuRef.current)[0]?.focus()
@@ -98,7 +104,11 @@ export function ToolbarMenu({ anchorRef, items, label, onClose }: ToolbarMenuPro
       className="pop-menu"
       role="menu"
       aria-label={label}
-      style={pos ? { top: pos.top, right: pos.right } : { visibility: 'hidden' }}
+      style={
+        pos
+          ? { top: pos.top, ...(pos.left !== undefined ? { left: pos.left } : { right: pos.right }) }
+          : { visibility: 'hidden' }
+      }
     >
       {items.map((item) => {
         if ('separator' in item) return <div key={item.key} className="pop-menu-sep" role="separator" />
@@ -114,7 +124,7 @@ export function ToolbarMenu({ anchorRef, items, label, onClose }: ToolbarMenuPro
             key={item.key}
             type="button"
             role="menuitem"
-            className={item.danger ? 'danger' : undefined}
+            className={[item.danger ? 'danger' : '', item.checked ? 'checked' : ''].filter(Boolean).join(' ') || undefined}
             title={item.title}
             disabled={item.disabled}
             onClick={() => {
@@ -124,6 +134,7 @@ export function ToolbarMenu({ anchorRef, items, label, onClose }: ToolbarMenuPro
           >
             <span className="pop-menu-icon">{item.icon}</span>
             <span className="pop-menu-label">{item.label}</span>
+            {item.checked ? <span className="pop-menu-check" aria-hidden="true">✓</span> : null}
             {item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
           </button>
         )

@@ -1,17 +1,32 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { clearSignatureClipboardMemory, clipboardHasImage, copyImageUrlToClipboard, copySignatureClip, imageFilesFromPaste, insertClipboardImage, insertPastedImages, pasteSignatureClip, setOcrPasteGuard } from '../lib/clipboardImage'
+import { formatPageNumberText } from '../lib/export'
 import { prepareRedact, redactPlan } from '../lib/redact'
 import { loadImage } from '../lib/images'
 import { recognizeRegion } from '../lib/ocr'
 import { pdfPageSource, renderPdfPageAt } from '../lib/pdfSource'
 import { joinWords, mergeLineRects, sameLine, selectionFromDrag, sortReadingOrder, wordAtPoint, wordsForSelection } from '../lib/ocrSelect'
+import { useViewMode } from '../lib/prefs'
 import { fontStack, lastFontFamily, measureTextWidth, overlayBaseline, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from '../lib/textMetrics'
 import { matchFont } from '../lib/fontMatch'
 import { estimatedFontSize, fontForWordHeight, matchedFontSize, wordRuns } from '../lib/textMatch'
 import { useStore, type RedactToken } from '../store'
 import { OverlayTextToolbar } from './TextFormatBar'
-import type { OcrWord, Overlay, PageItem, TextOverlay, Tool } from '../types'
+import type {
+  OcrWord,
+  Overlay,
+  PageItem,
+  PageNumberConfig,
+  PiiKind,
+  ShapeKind,
+  ShapeOverlay,
+  SymbolKind,
+  SymbolOverlay,
+  TextOverlay,
+  Tool,
+  WatermarkConfig
+} from '../types'
 import { isStampOverlay } from '../types'
 
 function snapCss(px: number): number {
@@ -356,11 +371,417 @@ const MODE_PILL: Partial<Record<Tool, { label: string; desc: string }>> = {
   redact: { label: '수정하기', desc: '글자를 클릭하거나 드래그 · 다 지우면 삭제 · Esc 취소' },
   mask: { label: '가리기', desc: '드래그로 가리기' },
   crop: { label: '자르기', desc: '남길 영역을 드래그한 뒤 적용(Enter)을 누르세요' },
-  regionOcr: { label: '영역 인식', desc: '읽을 영역을 드래그하면 다시 읽어 복사하거나 바로 수정할 수 있습니다' }
+  regionOcr: { label: '영역 인식', desc: '읽을 영역을 드래그하면 다시 읽어 복사하거나 바로 수정할 수 있습니다' },
+  symbol: { label: '기호', desc: '클릭해서 기호 찍기' },
+  highlight: { label: '형광펜', desc: '드래그해서 강조하기' },
+  shape: { label: '도형', desc: '드래그해서 그리기' }
 }
 
+const SYMBOL_COLORS = ['#111827', '#1d4ed8', '#dc2626'] as const
+const HIGHLIGHT_COLORS = ['#fde047', '#86efac', '#f9a8d4', '#93c5fd'] as const
+const SHAPE_COLORS = ['#dc2626', '#1d4ed8', '#111827', '#16a34a'] as const
+const STROKE_WIDTHS = [2, 3, 5] as const
+const PII_CHIP_OPTIONS: Array<{ kind: PiiKind; label: string }> = [
+  { kind: 'rrn', label: '주민번호' },
+  { kind: 'phone', label: '전화' },
+  { kind: 'account', label: '계좌' },
+  { kind: 'bizno', label: '사업자' },
+  { kind: 'email', label: '이메일' }
+]
+
 function isBoxDrawTool(tool: Tool): boolean {
-  return tool === 'text' || tool === 'mask' || tool === 'crop' || tool === 'regionOcr'
+  return (
+    tool === 'text' ||
+    tool === 'mask' ||
+    tool === 'crop' ||
+    tool === 'regionOcr' ||
+    tool === 'highlight' ||
+    tool === 'shape'
+  )
+}
+
+function SymbolSvg({ overlay, scale }: { overlay: SymbolOverlay; scale: number }) {
+  const w = Math.max(1, overlay.width * scale)
+  const h = Math.max(1, overlay.height * scale)
+  const sw = Math.max(
+    1.5,
+    (overlay.strokeWidth ?? Math.max(2, Math.min(overlay.width, overlay.height) * 0.11)) * scale
+  )
+  const color = overlay.color || '#111827'
+  return (
+    <svg className="overlay-svg" viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" aria-hidden="true">
+      {overlay.symbol === 'check' ? (
+        <polyline
+          points={`${w * 0.16},${h * 0.54} ${w * 0.42},${h * 0.8} ${w * 0.84},${h * 0.22}`}
+          fill="none"
+          stroke={color}
+          strokeWidth={sw}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : overlay.symbol === 'circle' ? (
+        <ellipse
+          cx={w / 2}
+          cy={h / 2}
+          rx={Math.max(1, (w - sw * 1.4) / 2)}
+          ry={Math.max(1, (h - sw * 1.4) / 2)}
+          fill="none"
+          stroke={color}
+          strokeWidth={sw}
+        />
+      ) : (
+        <path
+          d={`M ${w * 0.2} ${h * 0.2} L ${w * 0.8} ${h * 0.8} M ${w * 0.8} ${h * 0.2} L ${w * 0.2} ${h * 0.8}`}
+          fill="none"
+          stroke={color}
+          strokeWidth={sw}
+          strokeLinecap="round"
+        />
+      )}
+    </svg>
+  )
+}
+
+function ShapeSvg({ overlay, scale }: { overlay: ShapeOverlay; scale: number }) {
+  const w = Math.max(1, overlay.width * scale)
+  const h = Math.max(1, overlay.height * scale)
+  const sw = Math.max(1, (overlay.strokeWidth || 3) * scale)
+  const color = overlay.color || '#dc2626'
+  const opacity = overlay.opacity ?? 1
+
+  if (overlay.kind === 'rect') {
+    const inset = sw / 2
+    return (
+      <svg className="overlay-svg" viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" aria-hidden="true">
+        <rect
+          x={inset}
+          y={inset}
+          width={Math.max(1, w - sw)}
+          height={Math.max(1, h - sw)}
+          fill="none"
+          stroke={color}
+          strokeWidth={sw}
+          strokeOpacity={opacity}
+          strokeLinejoin="round"
+        />
+      </svg>
+    )
+  }
+
+  const p1x = (overlay.x1 ?? 0) * w
+  const p1y = (overlay.y1 ?? 0.5) * h
+  const p2x = (overlay.x2 ?? 1) * w
+  const p2y = (overlay.y2 ?? 0.5) * h
+  const angle = Math.atan2(p2y - p1y, p2x - p1x)
+  const headLen = Math.max(sw * 3.4, Math.min(28 * scale, Math.hypot(p2x - p1x, p2y - p1y) * 0.35))
+  const spread = Math.PI / 6
+  const h1x = p2x - headLen * Math.cos(angle - spread)
+  const h1y = p2y - headLen * Math.sin(angle - spread)
+  const h2x = p2x - headLen * Math.cos(angle + spread)
+  const h2y = p2y - headLen * Math.sin(angle + spread)
+
+  return (
+    <svg
+      className="overlay-svg"
+      viewBox={`0 0 ${w} ${h}`}
+      width="100%"
+      height="100%"
+      style={{ overflow: 'visible' }}
+      aria-hidden="true"
+    >
+      <line
+        x1={p1x}
+        y1={p1y}
+        x2={p2x}
+        y2={p2y}
+        stroke={color}
+        strokeWidth={sw}
+        strokeOpacity={opacity}
+        strokeLinecap="round"
+      />
+      {overlay.kind === 'arrow' ? (
+        <polyline
+          points={`${h1x},${h1y} ${p2x},${p2y} ${h2x},${h2y}`}
+          fill="none"
+          stroke={color}
+          strokeWidth={sw}
+          strokeOpacity={opacity}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : null}
+    </svg>
+  )
+}
+
+function WatermarkLayer({
+  watermark,
+  pageWidth,
+  pageHeight,
+  scale
+}: {
+  watermark?: WatermarkConfig
+  pageWidth: number
+  pageHeight: number
+  scale: number
+}) {
+  const text = watermark?.text.trim()
+  if (!watermark || !text) return null
+  const factor = watermark.size === 'small' ? 0.055 : watermark.size === 'large' ? 0.135 : 0.09
+  const fontSize = Math.max(12, Math.round(Math.min(pageWidth, pageHeight) * factor)) * scale
+  const opacity = Math.max(0.05, Math.min(0.95, watermark.opacity))
+  const color = watermark.color || '#64748b'
+
+  if (!watermark.tiled) {
+    return (
+      <div className="watermark-layer" aria-hidden="true">
+        <span
+          className="watermark-text"
+          style={{
+            color,
+            opacity,
+            fontSize,
+            fontFamily: fontStack('Malgun Gothic'),
+            transform: `rotate(${watermark.angle}deg)`
+          }}
+        >
+          {text}
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="watermark-layer" aria-hidden="true">
+      <div
+        className="watermark-tiled"
+        style={{
+          color,
+          opacity,
+          fontSize,
+          fontFamily: fontStack('Malgun Gothic'),
+          transform: `rotate(${watermark.angle}deg)`
+        }}
+      >
+        {Array.from({ length: 12 }).map((_, idx) => (
+          <span key={idx}>{text}</span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function PageNumberLayer({
+  config,
+  pageIndex,
+  totalPages,
+  scale
+}: {
+  config?: PageNumberConfig
+  pageIndex: number
+  totalPages: number
+  scale: number
+}) {
+  if (!config) return null
+  const label = formatPageNumberText(config, pageIndex, totalPages)
+  if (!label) return null
+  const fontSize = Math.max(10, config.fontSize * 2) * scale
+  const mx = 36 * scale
+  const my = 26 * scale
+  const posStyle: React.CSSProperties =
+    config.position === 'bottom-center'
+      ? { bottom: my, left: '50%', transform: 'translateX(-50%)' }
+      : config.position === 'bottom-right'
+        ? { bottom: my, right: mx }
+        : config.position === 'bottom-left'
+          ? { bottom: my, left: mx }
+          : { top: my, right: mx }
+
+  return (
+    <div className="page-number-layer" aria-hidden="true">
+      <span
+        className="page-number-text"
+        style={{
+          ...posStyle,
+          color: config.color || '#334155',
+          fontSize,
+          fontFamily: fontStack('Malgun Gothic')
+        }}
+      >
+        {label}
+      </span>
+    </div>
+  )
+}
+
+function ContinuousPageCard({
+  item,
+  pageIndex,
+  totalPages,
+  width,
+  height,
+  pageNumbers,
+  stageEl,
+  onSelect
+}: {
+  item: PageItem
+  pageIndex: number
+  totalPages: number
+  width: number
+  height: number
+  pageNumbers?: PageNumberConfig
+  stageEl: HTMLDivElement | null
+  onSelect: () => void
+}) {
+  const cardRef = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    const el = cardRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setVisible(true)
+      },
+      { root: stageEl, rootMargin: '400px 0px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [stageEl])
+
+  const scale = width / Math.max(1, item.width)
+
+  return (
+    <div
+      ref={cardRef}
+      className="continuous-page-card"
+      style={{ width, height }}
+      onClick={onSelect}
+      role="button"
+      tabIndex={0}
+      aria-label={`${pageIndex + 1}페이지`}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onSelect()
+        }
+      }}
+    >
+      {visible ? (
+        <>
+          <PageBitmap src={item.imageUrl} width={width} height={height} />
+          {item.overlays.map((overlay) => {
+            if (overlay.type === 'erase') {
+              return (
+                <div
+                  key={overlay.id}
+                  className="overlay erase"
+                  style={{
+                    left: overlay.x * scale,
+                    top: overlay.y * scale,
+                    width: overlay.width * scale,
+                    height: overlay.height * scale,
+                    background: overlay.color,
+                    pointerEvents: 'none'
+                  }}
+                />
+              )
+            }
+            if (overlay.type === 'shape') {
+              return (
+                <div
+                  key={overlay.id}
+                  className={`overlay shape${overlay.kind === 'highlight' ? ' highlight' : ''}`}
+                  style={{
+                    left: overlay.x * scale,
+                    top: overlay.y * scale,
+                    width: overlay.width * scale,
+                    height: overlay.height * scale,
+                    pointerEvents: 'none'
+                  }}
+                >
+                  {overlay.kind === 'highlight' ? (
+                    <div
+                      className="shape-highlight-fill"
+                      style={{ background: overlay.color, opacity: overlay.opacity ?? 0.38 }}
+                    />
+                  ) : (
+                    <ShapeSvg overlay={overlay} scale={scale} />
+                  )}
+                </div>
+              )
+            }
+            if (overlay.type === 'symbol') {
+              return (
+                <div
+                  key={overlay.id}
+                  className="overlay symbol"
+                  style={{
+                    left: overlay.x * scale,
+                    top: overlay.y * scale,
+                    width: overlay.width * scale,
+                    height: overlay.height * scale,
+                    pointerEvents: 'none'
+                  }}
+                >
+                  <SymbolSvg overlay={overlay} scale={scale} />
+                </div>
+              )
+            }
+            if (overlay.type === 'text') {
+              if (!overlay.text.trim()) return null
+              return (
+                <div
+                  key={overlay.id}
+                  className={`overlay text${overlay.fillBg ? ' fill' : ''}`}
+                  style={{
+                    left: overlay.x * scale,
+                    top: overlay.y * scale,
+                    width: overlay.width * scale,
+                    height: overlay.height * scale,
+                    pointerEvents: 'none',
+                    ...textOverlayStyle(overlay, scale)
+                  }}
+                >
+                  {overlay.text}
+                </div>
+              )
+            }
+            return (
+              <div
+                key={overlay.id}
+                className="overlay signature"
+                style={{
+                  left: overlay.x * scale,
+                  top: overlay.y * scale,
+                  width: overlay.width * scale,
+                  height: overlay.height * scale,
+                  pointerEvents: 'none'
+                }}
+              >
+                <img src={overlay.dataUrl} alt="" draggable={false} />
+              </div>
+            )
+          })}
+          <WatermarkLayer
+            watermark={item.watermark}
+            pageWidth={item.width}
+            pageHeight={item.height}
+            scale={scale}
+          />
+          <PageNumberLayer
+            config={pageNumbers}
+            pageIndex={pageIndex}
+            totalPages={totalPages}
+            scale={scale}
+          />
+        </>
+      ) : null}
+    </div>
+  )
 }
 
 /** One 수정하기 edit: the boxes being typed in and the undo point that reverts all of it. */
@@ -506,13 +927,34 @@ function pasteAsOverlay(page: PageItem, text: string, at: { x: number; y: number
 }
 
 export function PageCanvas() {
-  const page = useStore((s) => {
-    const doc = s.documents.find((item) => item.id === s.activeDocId)
-    const pages = doc?.pages ?? s.pages
-    return pages.find((item) => item.id === s.selectedId) ?? pages[0]
-  })
+  const activeDoc = useStore((s) => s.documents.find((item) => item.id === s.activeDocId))
+  const pages = activeDoc?.pages ?? useStore.getState().pages
+  const selectedId = useStore((s) => s.selectedId)
+  const page = useMemo(
+    () => pages.find((item) => item.id === selectedId) ?? pages[0],
+    [pages, selectedId]
+  )
+  const pageIndex = useMemo(
+    () => (page ? Math.max(0, pages.findIndex((item) => item.id === page.id)) : 0),
+    [pages, page]
+  )
+  const pageNumbers = activeDoc?.pageNumbers
   const tool = useStore((s) => s.tool)
   const maskColor = useStore((s) => s.maskColor)
+  const symbolKind = useStore((s) => s.symbolKind)
+  const shapeKind = useStore((s) => s.shapeKind)
+  const annotColor = useStore((s) => s.annotColor)
+  const highlightColor = useStore((s) => s.highlightColor)
+  const strokeWidth = useStore((s) => s.strokeWidth)
+  const piiKinds = useStore((s) => s.piiKinds)
+  const viewMode = useViewMode()
+  const isContinuous = viewMode === 'continuous' && pages.length > 1
+  const viewModeRef = useRef(viewMode)
+  viewModeRef.current = viewMode
+  const isContinuousRef = useRef(isContinuous)
+  isContinuousRef.current = isContinuous
+  const scrollSelectingRef = useRef<string | null>(null)
+  const continuousClickRef = useRef<string | null>(null)
   const selectedOverlayId = useStore((s) => s.selectedOverlayId)
   const pendingSignature = useStore((s) => s.pendingSignature)
   const status = useStore((s) => s.status)
@@ -648,11 +1090,42 @@ export function PageCanvas() {
 
     function onStageScroll(): void {
       const prev = prevViewRef.current
-      if (!prev || !stage) return
-      prev.scrollLeft = stage.scrollLeft
-      prev.scrollTop = stage.scrollTop
-      prev.clientWidth = stage.clientWidth
-      prev.clientHeight = stage.clientHeight
+      if (prev && stage) {
+        prev.scrollLeft = stage.scrollLeft
+        prev.scrollTop = stage.scrollTop
+        prev.clientWidth = stage.clientWidth
+        prev.clientHeight = stage.clientHeight
+      }
+      if (
+        !stage ||
+        !isContinuousRef.current ||
+        drag.current ||
+        resize.current ||
+        textDraw.current ||
+        selectDrag.current ||
+        editingIdRef.current ||
+        sessionRef.current ||
+        pan.current
+      ) {
+        return
+      }
+      const sr = stage.getBoundingClientRect()
+      const midY = sr.top + sr.height / 2
+      const slots = stage.querySelectorAll<HTMLElement>('.continuous-page-slot[data-page-id]')
+      let bestId: string | null = null
+      let bestDist = Infinity
+      for (const slot of slots) {
+        const rect = slot.getBoundingClientRect()
+        const dist = Math.abs((rect.top + rect.bottom) / 2 - midY)
+        if (dist < bestDist) {
+          bestDist = dist
+          bestId = slot.dataset.pageId ?? null
+        }
+      }
+      if (bestId && bestId !== pageRef.current?.id) {
+        scrollSelectingRef.current = bestId
+        useStore.getState().selectPage(bestId)
+      }
     }
 
     function onWheel(event: WheelEvent): void {
@@ -687,6 +1160,7 @@ export function PageCanvas() {
         return
       }
 
+      if (viewModeRef.current === 'continuous') return
       if (event.shiftKey || event.altKey) return
       if (spaceHeld.current || pan.current) return
       if (isTypingTarget(event.target) || editingIdRef.current || sessionRef.current || menuOpenRef.current) return
@@ -1200,8 +1674,21 @@ export function PageCanvas() {
 
     if (!samePage) {
       zoomAnchorRef.current = null
-      stage.scrollLeft = 0
-      stage.scrollTop = 0
+      if (isContinuousRef.current) {
+        const fromScroll = scrollSelectingRef.current === page.id
+        const fromCardClick = continuousClickRef.current === page.id
+        scrollSelectingRef.current = null
+        continuousClickRef.current = null
+        if (!fromScroll && !fromCardClick) {
+          const slot = stage.querySelector<HTMLElement>(
+            `.continuous-page-slot[data-page-id="${page.id}"]`
+          )
+          slot?.scrollIntoView({ block: 'start', behavior: 'auto' })
+        }
+      } else {
+        stage.scrollLeft = 0
+        stage.scrollTop = 0
+      }
     } else if (prev.width !== displayWidth || prev.height !== displayHeight) {
       const wheelAnchor = zoomAnchorRef.current
       zoomAnchorRef.current = null
@@ -1332,6 +1819,76 @@ export function PageCanvas() {
         skipStageClick.current = true
         return
       }
+      if (activeTool === 'highlight') {
+        useStore.getState().addOverlay(current.id, {
+          id: crypto.randomUUID(),
+          type: 'shape',
+          kind: 'highlight',
+          x,
+          y,
+          width: clampedW,
+          height: clampedH,
+          color: useStore.getState().highlightColor,
+          strokeWidth: 0,
+          opacity: 0.38
+        })
+        skipStageClick.current = true
+        return
+      }
+      if (activeTool === 'shape') {
+        const st = useStore.getState()
+        const kind = st.shapeKind
+        if (kind === 'rect') {
+          st.addOverlay(current.id, {
+            id: crypto.randomUUID(),
+            type: 'shape',
+            kind: 'rect',
+            x,
+            y,
+            width: clampedW,
+            height: clampedH,
+            color: st.annotColor,
+            strokeWidth: st.strokeWidth
+          })
+        } else {
+          const pad = Math.max(8, st.strokeWidth * 2)
+          let bx = Math.max(0, Math.min(draw.originX, draw.x))
+          let by = Math.max(0, Math.min(draw.originY, draw.y))
+          let bw = Math.abs(draw.x - draw.originX)
+          let bh = Math.abs(draw.y - draw.originY)
+          if (bw < pad * 2) {
+            const mid = (draw.originX + draw.x) / 2
+            bx = Math.max(0, Math.min(mid - pad, current.width - pad * 2))
+            bw = Math.min(pad * 2, current.width - bx)
+          }
+          if (bh < pad * 2) {
+            const mid = (draw.originY + draw.y) / 2
+            by = Math.max(0, Math.min(mid - pad, current.height - pad * 2))
+            bh = Math.min(pad * 2, current.height - by)
+          }
+          const x1 = Math.max(0, Math.min(1, (draw.originX - bx) / Math.max(1, bw)))
+          const y1 = Math.max(0, Math.min(1, (draw.originY - by) / Math.max(1, bh)))
+          const x2 = Math.max(0, Math.min(1, (draw.x - bx) / Math.max(1, bw)))
+          const y2 = Math.max(0, Math.min(1, (draw.y - by) / Math.max(1, bh)))
+          st.addOverlay(current.id, {
+            id: crypto.randomUUID(),
+            type: 'shape',
+            kind,
+            x: bx,
+            y: by,
+            width: Math.max(8, Math.min(bw, current.width - bx)),
+            height: Math.max(8, Math.min(bh, current.height - by)),
+            color: st.annotColor,
+            strokeWidth: st.strokeWidth,
+            x1,
+            y1,
+            x2,
+            y2
+          })
+        }
+        skipStageClick.current = true
+        return
+      }
       if (activeTool === 'crop') {
         if (clampedW >= 24 && clampedH >= 24) {
           setCropBox({ x, y, width: clampedW, height: clampedH })
@@ -1440,13 +1997,13 @@ export function PageCanvas() {
         const overlay = current.overlays.find((item) => item.id === resize.current?.overlayId)
         if (!overlay) return
         const box =
-          isStampOverlay(overlay)
+          isStampOverlay(overlay) || overlay.type === 'symbol'
             ? resizeAspectBox(
                 resize.current.orig,
                 resize.current.handle,
                 at.x - resize.current.startX,
                 at.y - resize.current.startY,
-                24,
+                overlay.type === 'symbol' ? 14 : 24,
                 current.width,
                 current.height
               )
@@ -1455,7 +2012,7 @@ export function PageCanvas() {
                 resize.current.handle,
                 at.x - resize.current.startX,
                 at.y - resize.current.startY,
-                overlay.type === 'erase' ? 8 : 32,
+                overlay.type === 'erase' || overlay.type === 'shape' ? 8 : 32,
                 overlay.type === 'text' ? Math.max(20, overlay.fontSize * 1.15) : 8,
                 current.width,
                 current.height
@@ -1562,6 +2119,21 @@ export function PageCanvas() {
       return
     }
 
+    if (state.tool === 'symbol') {
+      const size = 28
+      state.addOverlay(page.id, {
+        id: crypto.randomUUID(),
+        type: 'symbol',
+        symbol: state.symbolKind,
+        x: Math.max(0, Math.min(x - size / 2, page.width - size)),
+        y: Math.max(0, Math.min(y - size / 2, page.height - size)),
+        width: size,
+        height: size,
+        color: state.annotColor
+      })
+      return
+    }
+
     if (state.tool === 'text') return
   }
 
@@ -1573,7 +2145,7 @@ export function PageCanvas() {
       setEditingId(null)
       useStore.getState().selectOverlay(null)
     }
-    if (spaceHeld.current || hand || tool === 'sign' || event.button !== 0) return
+    if (spaceHeld.current || hand || tool === 'sign' || tool === 'symbol' || event.button !== 0) return
     const el = innerRef.current
     if (!el) return
     event.preventDefault()
@@ -2089,206 +2661,204 @@ export function PageCanvas() {
     ? page.overlays.find((item): item is TextOverlay => item.type === 'text' && item.id === selectedOverlayId)
     : undefined
 
-  return (
-    <>
+  const activeStageInner = (
     <div
-      className={`stage${hand ? ' hand' : ''}`}
-      ref={stageRef}
-      onPointerDown={onStagePointerDown}
-      onPointerMove={onStagePointerMove}
-      onPointerUp={onStagePointerUp}
-      onPointerCancel={onStagePointerUp}
+      className={`stage-inner${tool !== 'sign' && tool !== 'symbol' && !hand ? ' can-select-text' : ''}${isBoxDrawTool(tool) && !hand ? ' draw-text' : ''}${((tool === 'sign' && pendingSignature) || tool === 'symbol') && !hand ? ' place-sign' : ''}`}
+      ref={innerRef}
+      style={{
+        width: displayWidth,
+        height: displayHeight
+      }}
+      onClick={(event) => void onStageClick(event)}
     >
-      <div className="stage-sizer">
-      <div
-        className={`stage-inner${tool !== 'sign' && !hand ? ' can-select-text' : ''}${isBoxDrawTool(tool) && !hand ? ' draw-text' : ''}${tool === 'sign' && pendingSignature && !hand ? ' place-sign' : ''}`}
-        ref={innerRef}
-        style={{
-          width: displayWidth,
-          height: displayHeight
-        }}
-        onClick={(event) => void onStageClick(event)}
-      >
-        <PageBitmap src={page.imageUrl} width={displayWidth} height={displayHeight} />
-        {selRects.map((rect, index) => (
+      <PageBitmap src={page.imageUrl} width={displayWidth} height={displayHeight} />
+      {selRects.map((rect, index) => (
+        <div
+          key={`sel-${index}`}
+          className="ocr-sel"
+          style={{
+            left: rect.x * scale,
+            top: rect.y * scale,
+            width: rect.width * scale,
+            height: rect.height * scale
+          }}
+        />
+      ))}
+      {searchHits
+        .map((hit, index) => ({ hit, index }))
+        .filter(({ hit }) => hit.pageId === page.id)
+        .map(({ hit, index }) => (
           <div
-            key={`sel-${index}`}
-            className="ocr-sel"
+            key={hit.id}
+            ref={index === searchIndex ? currentHitRef : undefined}
+            className={`search-hit ${index === searchIndex ? 'current' : ''}`}
             style={{
-              left: rect.x * scale,
-              top: rect.y * scale,
-              width: rect.width * scale,
-              height: rect.height * scale
+              left: hit.x * scale,
+              top: hit.y * scale,
+              width: hit.width * scale,
+              height: hit.height * scale
             }}
           />
         ))}
-        {searchHits
-          .map((hit, index) => ({ hit, index }))
-          .filter(({ hit }) => hit.pageId === page.id)
-          .map(({ hit, index }) => (
-            <div
-              key={hit.id}
-              ref={index === searchIndex ? currentHitRef : undefined}
-              className={`search-hit ${index === searchIndex ? 'current' : ''}`}
-              style={{
-                left: hit.x * scale,
-                top: hit.y * scale,
-                width: hit.width * scale,
-                height: hit.height * scale
-              }}
-            />
-          ))}
-        {tool === 'redact' && !hand && words[hoverIdx] ? (
-          <div
-            className="ocr-hover"
-            style={{
-              left: words[hoverIdx].x * scale - 2,
-              top: words[hoverIdx].y * scale - 2,
-              width: words[hoverIdx].width * scale + 4,
-              height: words[hoverIdx].height * scale + 4
-            }}
-          />
-        ) : null}
-        {marquee && marquee.width + marquee.height > 0 ? (
-          <div
-            className={`ocr-marquee${tool === 'mask' ? ' mask-preview' : ''}${tool === 'crop' ? ' crop-preview' : ''}`}
-            style={{
-              left: marquee.x * scale,
-              top: marquee.y * scale,
-              width: marquee.width * scale,
-              height: marquee.height * scale
-            }}
-          />
-        ) : null}
-        {tool === 'crop' && cropBox ? (
-          <div
-            className="crop-frame"
-            style={{
-              left: cropBox.x * scale,
-              top: cropBox.y * scale,
-              width: cropBox.width * scale,
-              height: cropBox.height * scale
-            }}
-          />
-        ) : null}
-        {tool === 'regionOcr' && regionResult && regionResult.pageId === page.id ? (
-          <div
-            className="region-ocr-box"
-            style={{
-              left: regionResult.box.x * scale,
-              top: regionResult.box.y * scale,
-              width: regionResult.box.width * scale,
-              height: regionResult.box.height * scale
-            }}
-          />
-        ) : null}
-        {tool !== 'sign' && !hand ? (
-          <div
-            className="ocr-layer"
-            onPointerDown={onSelectPointerDown}
-            onPointerMove={onOcrPointerMove}
-            onPointerLeave={onOcrPointerLeave}
-            onDoubleClick={onSelectDoubleClick}
-            onContextMenu={onSelectContextMenu}
-          />
-        ) : null}
-        {page.overlays.map((overlay) => {
-          const selected = selectedOverlayId === overlay.id
-          const empty = overlay.type === 'text' && isEmptyText(overlay)
-          if (overlay.type === 'text') {
-            const inSession = session?.ids.includes(overlay.id) ?? false
-            const editing = editingId === overlay.id || inSession
-            const typeStyle = textOverlayStyle(overlay, scale)
-            return (
-              <div
-                key={overlay.id}
-                data-overlay-id={overlay.id}
-                className={`overlay text ${overlay.fillBg ? 'fill' : ''} ${selected ? 'selected' : ''} ${empty ? 'empty' : ''} ${editing ? 'editing' : ''} ${tool === 'redact' && !inSession ? 'redact-target' : ''}`}
-                style={{
-                  left: overlay.x * scale,
-                  top: overlay.y * scale,
-                  width: overlay.width * scale,
-                  height: overlay.height * scale,
-                  pointerEvents: 'auto'
-                }}
-                onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
-                onClick={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => {
-                  event.stopPropagation()
-                  if (tool === 'redact') return
-                  setEditingId(overlay.id)
-                  focusTextField(overlay.id)
-                }}
-              >
-                <OverlayTextEditor
-                  overlay={overlay}
-                  editing={editing}
-                  style={typeStyle}
-                  onChange={(text) => onTextChange(overlay, text)}
-                  onKeyDown={inSession ? onSessionKeyDown : onTextEditKeyDown}
-                  onFocus={inSession ? () => useStore.getState().selectOverlay(overlay.id) : undefined}
-                  onEdgePointerDown={(event) => onOverlayPointerDown(event, overlay, true)}
-                />
-                {selected
-                  ? RESIZE_HANDLES.map((handle) => (
-                      <span
-                        key={handle}
-                        className={`resize-handle ${handle}`}
-                        onPointerDown={(event) => onResizePointerDown(event, overlay, handle)}
-                      />
-                    ))
-                  : null}
-              </div>
-            )
-          }
-          if (overlay.type === 'erase') {
-            return (
-              <div
-                key={overlay.id}
-                data-overlay-id={overlay.id}
-                className={`overlay erase ${selected ? 'selected' : ''}`}
-                style={{
-                  left: overlay.x * scale,
-                  top: overlay.y * scale,
-                  width: overlay.width * scale,
-                  height: overlay.height * scale,
-                  background: overlay.color,
-                  pointerEvents: 'auto'
-                }}
-                onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
-                onClick={(event) => event.stopPropagation()}
-              >
-                {selected ? (
-                  <button
-                    type="button"
-                    className="overlay-delete"
-                    title="지우기 삭제"
-                    aria-label="지우기 삭제"
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      useStore.getState().removeOverlay(page.id, overlay.id)
-                    }}
-                  >
-                    삭제
-                  </button>
-                ) : null}
-                {selected
-                  ? RESIZE_HANDLES.map((handle) => (
-                      <span
-                        key={handle}
-                        className={`resize-handle ${handle}`}
-                        onPointerDown={(event) => onResizePointerDown(event, overlay, handle)}
-                      />
-                    ))
-                  : null}
-              </div>
-            )
-          }
+      {tool === 'redact' && !hand && words[hoverIdx] ? (
+        <div
+          className="ocr-hover"
+          style={{
+            left: words[hoverIdx].x * scale - 2,
+            top: words[hoverIdx].y * scale - 2,
+            width: words[hoverIdx].width * scale + 4,
+            height: words[hoverIdx].height * scale + 4
+          }}
+        />
+      ) : null}
+      {marquee && marquee.width + marquee.height > 0 ? (
+        <div
+          className={`ocr-marquee${tool === 'mask' ? ' mask-preview' : ''}${tool === 'crop' ? ' crop-preview' : ''}`}
+          style={{
+            left: marquee.x * scale,
+            top: marquee.y * scale,
+            width: marquee.width * scale,
+            height: marquee.height * scale,
+            ...(tool === 'highlight'
+              ? { background: highlightColor, opacity: 0.45, borderColor: highlightColor }
+              : tool === 'shape'
+                ? { borderColor: annotColor, background: 'transparent' }
+                : {})
+          }}
+        />
+      ) : null}
+      {tool === 'crop' && cropBox ? (
+        <div
+          className="crop-frame"
+          style={{
+            left: cropBox.x * scale,
+            top: cropBox.y * scale,
+            width: cropBox.width * scale,
+            height: cropBox.height * scale
+          }}
+        />
+      ) : null}
+      {tool === 'regionOcr' && regionResult && regionResult.pageId === page.id ? (
+        <div
+          className="region-ocr-box"
+          style={{
+            left: regionResult.box.x * scale,
+            top: regionResult.box.y * scale,
+            width: regionResult.box.width * scale,
+            height: regionResult.box.height * scale
+          }}
+        />
+      ) : null}
+      {tool !== 'sign' && tool !== 'symbol' && !hand ? (
+        <div
+          className="ocr-layer"
+          onPointerDown={onSelectPointerDown}
+          onPointerMove={onOcrPointerMove}
+          onPointerLeave={onOcrPointerLeave}
+          onDoubleClick={onSelectDoubleClick}
+          onContextMenu={onSelectContextMenu}
+        />
+      ) : null}
+      {page.overlays.map((overlay) => {
+        const selected = selectedOverlayId === overlay.id
+        const empty = overlay.type === 'text' && isEmptyText(overlay)
+        if (overlay.type === 'text') {
+          const inSession = session?.ids.includes(overlay.id) ?? false
+          const editing = editingId === overlay.id || inSession
+          const typeStyle = textOverlayStyle(overlay, scale)
           return (
             <div
               key={overlay.id}
-              className={`overlay signature ${selected ? 'selected' : ''}`}
+              data-overlay-id={overlay.id}
+              className={`overlay text ${overlay.fillBg ? 'fill' : ''} ${selected ? 'selected' : ''} ${empty ? 'empty' : ''} ${editing ? 'editing' : ''} ${tool === 'redact' && !inSession ? 'redact-target' : ''}`}
+              style={{
+                left: overlay.x * scale,
+                top: overlay.y * scale,
+                width: overlay.width * scale,
+                height: overlay.height * scale,
+                pointerEvents: 'auto'
+              }}
+              onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => {
+                event.stopPropagation()
+                if (tool === 'redact') return
+                setEditingId(overlay.id)
+                focusTextField(overlay.id)
+              }}
+            >
+              <OverlayTextEditor
+                overlay={overlay}
+                editing={editing}
+                style={typeStyle}
+                onChange={(text) => onTextChange(overlay, text)}
+                onKeyDown={inSession ? onSessionKeyDown : onTextEditKeyDown}
+                onFocus={inSession ? () => useStore.getState().selectOverlay(overlay.id) : undefined}
+                onEdgePointerDown={(event) => onOverlayPointerDown(event, overlay, true)}
+              />
+              {selected
+                ? RESIZE_HANDLES.map((handle) => (
+                    <span
+                      key={handle}
+                      className={`resize-handle ${handle}`}
+                      onPointerDown={(event) => onResizePointerDown(event, overlay, handle)}
+                    />
+                  ))
+                : null}
+            </div>
+          )
+        }
+        if (overlay.type === 'erase') {
+          return (
+            <div
+              key={overlay.id}
+              data-overlay-id={overlay.id}
+              className={`overlay erase ${selected ? 'selected' : ''}`}
+              style={{
+                left: overlay.x * scale,
+                top: overlay.y * scale,
+                width: overlay.width * scale,
+                height: overlay.height * scale,
+                background: overlay.color,
+                pointerEvents: 'auto'
+              }}
+              onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
+              onClick={(event) => event.stopPropagation()}
+            >
+              {selected ? (
+                <button
+                  type="button"
+                  className="overlay-delete"
+                  title="지우기 삭제"
+                  aria-label="지우기 삭제"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    useStore.getState().removeOverlay(page.id, overlay.id)
+                  }}
+                >
+                  삭제
+                </button>
+              ) : null}
+              {selected
+                ? RESIZE_HANDLES.map((handle) => (
+                    <span
+                      key={handle}
+                      className={`resize-handle ${handle}`}
+                      onPointerDown={(event) => onResizePointerDown(event, overlay, handle)}
+                    />
+                  ))
+                : null}
+            </div>
+          )
+        }
+        if (overlay.type === 'shape') {
+          const isHighlight = overlay.kind === 'highlight'
+          return (
+            <div
+              key={overlay.id}
+              data-overlay-id={overlay.id}
+              className={`overlay shape${isHighlight ? ' highlight' : ''}${selected ? ' selected' : ''}`}
               style={{
                 left: overlay.x * scale,
                 top: overlay.y * scale,
@@ -2303,8 +2873,8 @@ export function PageCanvas() {
                 <button
                   type="button"
                   className="overlay-delete"
-                  title={overlay.type === 'image' ? '이미지 삭제' : '서명 삭제'}
-                  aria-label={overlay.type === 'image' ? '이미지 삭제' : '서명 삭제'}
+                  title={isHighlight ? '형광펜 삭제' : '도형 삭제'}
+                  aria-label={isHighlight ? '형광펜 삭제' : '도형 삭제'}
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation()
@@ -2314,7 +2884,14 @@ export function PageCanvas() {
                   삭제
                 </button>
               ) : null}
-              <img src={overlay.dataUrl} alt={overlay.type === 'image' ? '삽입 이미지' : '서명'} draggable={false} />
+              {isHighlight ? (
+                <div
+                  className="shape-highlight-fill"
+                  style={{ background: overlay.color, opacity: overlay.opacity ?? 0.38 }}
+                />
+              ) : (
+                <ShapeSvg overlay={overlay} scale={scale} />
+              )}
               {selected
                 ? RESIZE_HANDLES.map((handle) => (
                     <span
@@ -2326,61 +2903,204 @@ export function PageCanvas() {
                 : null}
             </div>
           )
-        })}
-        {tool === 'regionOcr' && regionResult && regionResult.pageId === page.id
-          ? (() => {
-              const boxTop = regionResult.box.y * scale
-              const boxBottom = (regionResult.box.y + regionResult.box.height) * scale
-              const barH = 38
-              const flipAbove = boxBottom + 8 + barH > displayHeight && boxTop > barH + 8
-              const barLeft = Math.max(0, Math.min(regionResult.box.x * scale, Math.max(0, displayWidth - 360)))
-              const flat = regionResult.text.replace(/\s+/g, ' ').trim()
-              return (
-                <div
-                  className={`region-ocr-bar${flipAbove ? ' above' : ''}`}
-                  style={{
-                    left: barLeft,
-                    top: flipAbove ? boxTop - 6 : boxBottom + 6
-                  }}
+        }
+        if (overlay.type === 'symbol') {
+          return (
+            <div
+              key={overlay.id}
+              data-overlay-id={overlay.id}
+              className={`overlay symbol${selected ? ' selected' : ''}`}
+              style={{
+                left: overlay.x * scale,
+                top: overlay.y * scale,
+                width: overlay.width * scale,
+                height: overlay.height * scale,
+                pointerEvents: 'auto'
+              }}
+              onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
+              onClick={(event) => event.stopPropagation()}
+            >
+              {selected ? (
+                <button
+                  type="button"
+                  className="overlay-delete"
+                  title="기호 삭제"
+                  aria-label="기호 삭제"
                   onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    useStore.getState().removeOverlay(page.id, overlay.id)
+                  }}
                 >
-                  <span className="region-ocr-text" title={regionResult.text}>
-                    {flat}
-                  </span>
-                  <button
-                    type="button"
-                    className="region-ocr-edit"
-                    title="이 영역의 글자를 지우고 바로 수정합니다"
-                    onClick={() => void editRegionOcr(regionResult)}
-                  >
-                    바로 수정
-                  </button>
-                  <button
-                    type="button"
-                    title="인식된 글자 다시 복사"
-                    onClick={() => copyPickedText(regionResult.text)}
-                  >
-                    복사
-                  </button>
-                  <button
-                    type="button"
-                    className="region-ocr-close"
-                    title="닫기 (Esc)"
-                    aria-label="닫기"
-                    onClick={() => {
-                      regionOcrNonce.current += 1
-                      setRegionResult(null)
-                    }}
-                  >
-                    ×
-                  </button>
+                  삭제
+                </button>
+              ) : null}
+              <SymbolSvg overlay={overlay} scale={scale} />
+              {selected
+                ? (['nw', 'ne', 'se', 'sw'] as const).map((handle) => (
+                    <span
+                      key={handle}
+                      className={`resize-handle ${handle}`}
+                      onPointerDown={(event) => onResizePointerDown(event, overlay, handle)}
+                    />
+                  ))
+                : null}
+            </div>
+          )
+        }
+        return (
+          <div
+            key={overlay.id}
+            className={`overlay signature ${selected ? 'selected' : ''}`}
+            style={{
+              left: overlay.x * scale,
+              top: overlay.y * scale,
+              width: overlay.width * scale,
+              height: overlay.height * scale,
+              pointerEvents: 'auto'
+            }}
+            onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {selected ? (
+              <button
+                type="button"
+                className="overlay-delete"
+                title={overlay.type === 'image' ? '이미지 삭제' : '서명 삭제'}
+                aria-label={overlay.type === 'image' ? '이미지 삭제' : '서명 삭제'}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  useStore.getState().removeOverlay(page.id, overlay.id)
+                }}
+              >
+                삭제
+              </button>
+            ) : null}
+            <img src={overlay.dataUrl} alt={overlay.type === 'image' ? '삽입 이미지' : '서명'} draggable={false} />
+            {selected
+              ? RESIZE_HANDLES.map((handle) => (
+                  <span
+                    key={handle}
+                    className={`resize-handle ${handle}`}
+                    onPointerDown={(event) => onResizePointerDown(event, overlay, handle)}
+                  />
+                ))
+              : null}
+          </div>
+        )
+      })}
+      <WatermarkLayer
+        watermark={page.watermark}
+        pageWidth={page.width}
+        pageHeight={page.height}
+        scale={scale}
+      />
+      <PageNumberLayer
+        config={pageNumbers}
+        pageIndex={pageIndex}
+        totalPages={pages.length}
+        scale={scale}
+      />
+      {tool === 'regionOcr' && regionResult && regionResult.pageId === page.id
+        ? (() => {
+            const boxTop = regionResult.box.y * scale
+            const boxBottom = (regionResult.box.y + regionResult.box.height) * scale
+            const barH = 38
+            const flipAbove = boxBottom + 8 + barH > displayHeight && boxTop > barH + 8
+            const barLeft = Math.max(0, Math.min(regionResult.box.x * scale, Math.max(0, displayWidth - 360)))
+            const flat = regionResult.text.replace(/\s+/g, ' ').trim()
+            return (
+              <div
+                className={`region-ocr-bar${flipAbove ? ' above' : ''}`}
+                style={{
+                  left: barLeft,
+                  top: flipAbove ? boxTop - 6 : boxBottom + 6
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <span className="region-ocr-text" title={regionResult.text}>
+                  {flat}
+                </span>
+                <button
+                  type="button"
+                  className="region-ocr-edit"
+                  title="이 영역의 글자를 지우고 바로 수정합니다"
+                  onClick={() => void editRegionOcr(regionResult)}
+                >
+                  바로 수정
+                </button>
+                <button
+                  type="button"
+                  title="인식된 글자 다시 복사"
+                  onClick={() => copyPickedText(regionResult.text)}
+                >
+                  복사
+                </button>
+                <button
+                  type="button"
+                  className="region-ocr-close"
+                  title="닫기 (Esc)"
+                  aria-label="닫기"
+                  onClick={() => {
+                    regionOcrNonce.current += 1
+                    setRegionResult(null)
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            )
+          })()
+        : null}
+    </div>
+  )
+
+  return (
+    <>
+    <div
+      className={`stage${hand ? ' hand' : ''}`}
+      ref={stageRef}
+      onPointerDown={onStagePointerDown}
+      onPointerMove={onStagePointerMove}
+      onPointerUp={onStagePointerUp}
+      onPointerCancel={onStagePointerUp}
+    >
+      {isContinuous ? (
+        <div className="stage-sizer continuous">
+          {pages.map((item, idx) => {
+            if (item.id === page.id) {
+              return (
+                <div key={item.id} className="continuous-page-slot active" data-page-id={item.id}>
+                  {activeStageInner}
                 </div>
               )
-            })()
-          : null}
-      </div>
-      </div>
+            }
+            const itemW = Math.max(160, item.width * fitScale * zoom)
+            const itemSize = snapDeviceSize(itemW, (item.height / Math.max(1, item.width)) * itemW)
+            return (
+              <div key={item.id} className="continuous-page-slot" data-page-id={item.id}>
+                <ContinuousPageCard
+                  item={item}
+                  pageIndex={idx}
+                  totalPages={pages.length}
+                  width={itemSize.width}
+                  height={itemSize.height}
+                  pageNumbers={pageNumbers}
+                  stageEl={stageRef.current}
+                  onSelect={() => {
+                    continuousClickRef.current = item.id
+                    useStore.getState().selectPage(item.id)
+                  }}
+                />
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="stage-sizer">{activeStageInner}</div>
+      )}
       {menu ? (
         <div className="ctx-menu" style={{ left: menu.x, top: menu.y }} role="menu">
           <button
@@ -2418,25 +3138,140 @@ export function PageCanvas() {
               >
                 흰색
               </button>
-              <span className="mode-bar-group" role="group" aria-label="주민번호 자동 가리기">
-                <span className="mode-bar-label">주민번호</span>
+              <span className="mode-bar-group" role="group" aria-label="개인정보 자동 가리기">
+                {PII_CHIP_OPTIONS.map((item) => {
+                  const active = piiKinds.includes(item.kind)
+                  return (
+                    <button
+                      key={item.kind}
+                      type="button"
+                      className={`pii-chip${active ? ' active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => useStore.getState().togglePiiKind(item.kind)}
+                    >
+                      {item.label}
+                    </button>
+                  )
+                })}
                 <button
                   type="button"
                   className="mode-bar-accent"
-                  title="현재 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
-                  aria-label="현재 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
-                  onClick={() => void useStore.getState().maskRrnNumbers({ allPages: false })}
+                  disabled={piiKinds.length === 0}
+                  title="현재 페이지의 선택한 개인정보를 자동으로 가립니다"
+                  aria-label="현재 페이지의 선택한 개인정보를 자동으로 가립니다"
+                  onClick={() => void useStore.getState().maskPii({ scope: 'current' })}
                 >
                   현재페이지
                 </button>
                 <button
                   type="button"
-                  title="전체 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
-                  aria-label="전체 페이지의 주민등록번호 뒷자리를 자동으로 가립니다"
-                  onClick={() => void useStore.getState().maskRrnNumbers({ allPages: true })}
+                  disabled={piiKinds.length === 0}
+                  title="전체 페이지의 선택한 개인정보를 자동으로 가립니다"
+                  aria-label="전체 페이지의 선택한 개인정보를 자동으로 가립니다"
+                  onClick={() => void useStore.getState().maskPii({ scope: 'all' })}
                 >
                   전체페이지
                 </button>
+              </span>
+            </>
+          ) : null}
+          {tool === 'symbol' ? (
+            <>
+              <span className="mode-bar-group" role="group" aria-label="기호 종류">
+                {(
+                  [
+                    ['check', '✓'],
+                    ['circle', '○'],
+                    ['cross', '✕']
+                  ] as Array<[SymbolKind, string]>
+                ).map(([kind, label]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={symbolKind === kind ? 'active' : ''}
+                    aria-pressed={symbolKind === kind}
+                    onClick={() => useStore.getState().setSymbolKind(kind)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </span>
+              <span className="mode-bar-group mode-bar-colors" role="group" aria-label="기호 색상">
+                {SYMBOL_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    className={`mode-color-dot${annotColor === color ? ' active' : ''}`}
+                    style={{ background: color }}
+                    aria-label={color}
+                    aria-pressed={annotColor === color}
+                    onClick={() => useStore.getState().setAnnotColor(color)}
+                  />
+                ))}
+              </span>
+            </>
+          ) : null}
+          {tool === 'highlight' ? (
+            <span className="mode-bar-group mode-bar-colors" role="group" aria-label="형광펜 색상">
+              {HIGHLIGHT_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className={`mode-color-dot${highlightColor === color ? ' active' : ''}`}
+                  style={{ background: color }}
+                  aria-label={color}
+                  aria-pressed={highlightColor === color}
+                  onClick={() => useStore.getState().setHighlightColor(color)}
+                />
+              ))}
+            </span>
+          ) : null}
+          {tool === 'shape' ? (
+            <>
+              <span className="mode-bar-group" role="group" aria-label="도형 종류">
+                {(
+                  [
+                    ['rect', '사각형'],
+                    ['arrow', '화살표'],
+                    ['line', '직선']
+                  ] as Array<[Exclude<ShapeKind, 'highlight'>, string]>
+                ).map(([kind, label]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={shapeKind === kind ? 'active' : ''}
+                    aria-pressed={shapeKind === kind}
+                    onClick={() => useStore.getState().setShapeKind(kind)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </span>
+              <span className="mode-bar-group mode-bar-colors" role="group" aria-label="도형 색상">
+                {SHAPE_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    className={`mode-color-dot${annotColor === color ? ' active' : ''}`}
+                    style={{ background: color }}
+                    aria-label={color}
+                    aria-pressed={annotColor === color}
+                    onClick={() => useStore.getState().setAnnotColor(color)}
+                  />
+                ))}
+              </span>
+              <span className="mode-bar-group" role="group" aria-label="선 두께">
+                {STROKE_WIDTHS.map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    className={strokeWidth === w ? 'active' : ''}
+                    aria-pressed={strokeWidth === w}
+                    onClick={() => useStore.getState().setStrokeWidth(w)}
+                  >
+                    {w}px
+                  </button>
+                ))}
               </span>
             </>
           ) : null}

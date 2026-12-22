@@ -89,3 +89,21 @@ export function enterRegionOcr(): void {
   if (state.busy || !hasPage()) return
   state.setTool(state.tool === 'regionOcr' ? 'select' : 'regionOcr')
 }
+
+export function enterSymbol(): void {
+  const state = useStore.getState()
+  if (state.busy || !hasPage()) return
+  state.setTool(state.tool === 'symbol' ? 'select' : 'symbol')
+}
+
+export function enterHighlight(): void {
+  const state = useStore.getState()
+  if (state.busy || !hasPage()) return
+  state.setTool(state.tool === 'highlight' ? 'select' : 'highlight')
+}
+
+export function enterShape(): void {
+  const state = useStore.getState()
+  if (state.busy || !hasPage()) return
+  state.setTool(state.tool === 'shape' ? 'select' : 'shape')
+}
