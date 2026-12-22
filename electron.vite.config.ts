@@ -4,7 +4,8 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['mammoth', 'jszip'] })],
+    // Bundle all npm dependencies into out/main/app.js so lightweight updates loaded from %APPDATA%\bundles never hit MODULE_NOT_FOUND.
+    plugins: [externalizeDepsPlugin({ exclude: ['mammoth', 'jszip', 'pdf-lib'] })],
     build: {
       rollupOptions: {
         input: {

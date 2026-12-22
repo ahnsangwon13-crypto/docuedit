@@ -4,6 +4,7 @@
 //   node scripts/make-bundle.mjs [--out path] [--version X.Y.Z]
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { builtinModules } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
@@ -55,6 +56,18 @@ const required = ['main/app.js', 'preload/index.js', 'renderer/index.html']
 for (const req of required) {
   if (!entries.some((e) => e.path === req)) {
     throw new Error(`Missing required bundle entry: ${req} (did you run npm run build?)`)
+  }
+}
+
+// Guard: staged bundles run outside app.asar\node_modules, so main/preload must only require electron, Node builtins, or relative chunks.
+const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`), 'electron'])
+for (const entry of entries) {
+  if (!/^(main|preload)\/.*\.js$/.test(entry.path)) continue
+  const text = entry.data.toString('utf8')
+  for (const match of text.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)) {
+    const dep = match[1]
+    if (dep.startsWith('./') || dep.startsWith('../') || BUILTINS.has(dep)) continue
+    throw new Error(`External npm require("${dep}") in ${entry.path} will fail when loaded from a staged bundle! Bundle it in electron.vite.config.ts.`)
   }
 }
 
