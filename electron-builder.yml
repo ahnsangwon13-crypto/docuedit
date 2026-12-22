@@ -66,6 +66,7 @@ appx:
   backgroundColor: "#3182f6"
   languages:
     - ko-KR
+    - en-US
   identityName: "SangwonAhn.DocuEdit"
   publisher: "CN=6B8ECAD1-8A07-4EC3-AE9B-257CC720CBE3"
   publisherDisplayName: "Sangwon Ahn"
