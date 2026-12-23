@@ -437,6 +437,22 @@ input:focus-visible,
   grid-template-columns: 36px 1fr;
 }
 
+@media (max-width: 600px) {
+  .workspace {
+    grid-template-columns: 112px 1fr;
+  }
+
+  .workspace.sidebar-collapsed {
+    grid-template-columns: 36px 1fr;
+  }
+}
+
+@media (max-width: 440px) {
+  .toolbar .wordmark {
+    display: none;
+  }
+}
+
 .workspace.overview-mode {
   position: relative;
   display: flex;

@@ -72,10 +72,10 @@ interface ToolbarProps {
   onToggleOverview: () => void
 }
 
-type CollapsibleGroup = 'view' | 'page' | 'find'
+type CollapsibleGroup = 'view' | 'page' | 'find' | 'print' | 'insert' | 'edit'
 
 /** Groups move into 더보기 in this order when the row runs out of room. */
-const COLLAPSE_ORDER: CollapsibleGroup[] = ['view', 'page', 'find']
+const COLLAPSE_ORDER: CollapsibleGroup[] = ['view', 'page', 'find', 'print', 'insert', 'edit']
 /** Must match the toolbar CSS: row gap (6) + group padding-left (6) + divider (1), and in-group gap (2). */
 const GROUP_GAP = 13
 const ITEM_GAP = 2
@@ -161,7 +161,7 @@ export function Toolbar({
         if (needed <= available) break
         const group = measure.querySelector<HTMLElement>(`[data-group="${key}"]`)
         if (!group) continue
-        needed -= group.getBoundingClientRect().width + (key === 'find' ? ITEM_GAP : GROUP_GAP)
+        needed -= group.getBoundingClientRect().width + (key === 'find' || key === 'print' ? ITEM_GAP : GROUP_GAP)
         next.push(key)
       }
       setCollapsed((prev) => (prev.length === next.length && prev.every((key, i) => key === next[i]) ? prev : next))
@@ -209,106 +209,110 @@ export function Toolbar({
             disabled={busy}
           />
         </div>
-        <div className="toolbar-group" role="group" aria-label={t('toolbar.textShort')}>
-          <TbButton
-            icon={<IconText />}
-            label={t('toolbar.textShort')}
-            title={`${t('toolbar.text')} (T)`}
-            active={tool === 'text'}
-            pressed={tool === 'text'}
-            onClick={enterText}
-            disabled={noPages}
-          />
-          <TbButton
-            icon={<IconImage />}
-            label={t('toolbar.imageShort')}
-            title={`${t('toolbar.image')} (I)`}
-            onClick={() => void pickAndInsertImages()}
-            disabled={busy}
-          />
-          <TbButton
-            icon={<IconSign />}
-            label={t('toolbar.signShort')}
-            title={`${t('toolbar.sign')} (G)`}
-            active={tool === 'sign'}
-            pressed={tool === 'sign'}
-            onClick={onSign}
-            disabled={noPages}
-          />
-          <button
-            ref={measure ? undefined : annotateRef}
-            type="button"
-            className={`tb-btn with-label${annotateActive ? ' active' : ''}${openMenu === 'annotate' && !measure ? ' open' : ''}`}
-            title={t('toolbar.annotateTitle')}
-            aria-haspopup="menu"
-            aria-expanded={!measure && openMenu === 'annotate'}
-            disabled={noPages}
-            onClick={() => setOpenMenu((open) => (open === 'annotate' ? null : 'annotate'))}
-            tabIndex={measure ? -1 : undefined}
-          >
-            {tool === 'symbol' ? (
-              <IconCheckCircle />
-            ) : tool === 'shape' ? (
-              <IconShapes />
-            ) : (
-              <IconHighlighter />
-            )}
-            <span className="tb-label">{t('toolbar.annotate')}</span>
-            <IconChevronDown size={13} />
-          </button>
-        </div>
-        <div className="toolbar-group" role="group" aria-label={t('toolbar.edit')}>
-          <TbButton
-            icon={<IconSelect />}
-            label={t('toolbar.select')}
-            title={`${t('toolbar.select')} (V)`}
-            active={tool === 'select'}
-            pressed={tool === 'select'}
-            onClick={enterSelect}
-            disabled={noPages}
-          />
-          <TbButton
-            icon={<IconEdit />}
-            label={t('toolbar.edit')}
-            title={`${t('toolbar.edit')} (E)`}
-            active={tool === 'redact'}
-            pressed={tool === 'redact'}
-            onClick={enterRedact}
-            disabled={noPages}
-          />
-          <TbButton
-            icon={<IconMask />}
-            label={t('toolbar.mask')}
-            title={`${t('toolbar.mask')} (M)`}
-            active={tool === 'mask'}
-            pressed={tool === 'mask'}
-            onClick={enterMask}
-            disabled={noPages}
-          />
-          <TbButton
-            icon={<IconUndo />}
-            title={`${t('toolbar.undo')} (Z, Ctrl+Z)`}
-            onClick={() => useStore.getState().undo()}
-            disabled={busy || !canUndo}
-          />
-          <TbButton
-            icon={<IconRedo />}
-            title={`${t('toolbar.redo')} (Ctrl+Y, Ctrl+Shift+Z)`}
-            onClick={() => useStore.getState().redo()}
-            disabled={busy || !canRedo}
-          />
-          {show('find') ? (
-            <span className="tb-subgroup" data-group="find">
-              <TbButton
-                icon={<IconSearch />}
-                label={t('toolbar.search')}
-                title={`${t('toolbar.search')} (F, Ctrl+F)`}
-                onClick={() => useStore.getState().openSearch()}
-                disabled={noPages}
-              />
-            </span>
-          ) : null}
-        </div>
+        {show('insert') ? (
+          <div className="toolbar-group" role="group" aria-label={t('toolbar.textShort')} data-group="insert">
+            <TbButton
+              icon={<IconText />}
+              label={t('toolbar.textShort')}
+              title={`${t('toolbar.text')} (T)`}
+              active={tool === 'text'}
+              pressed={tool === 'text'}
+              onClick={enterText}
+              disabled={noPages}
+            />
+            <TbButton
+              icon={<IconImage />}
+              label={t('toolbar.imageShort')}
+              title={`${t('toolbar.image')} (I)`}
+              onClick={() => void pickAndInsertImages()}
+              disabled={busy}
+            />
+            <TbButton
+              icon={<IconSign />}
+              label={t('toolbar.signShort')}
+              title={`${t('toolbar.sign')} (G)`}
+              active={tool === 'sign'}
+              pressed={tool === 'sign'}
+              onClick={onSign}
+              disabled={noPages}
+            />
+            <button
+              ref={measure ? undefined : annotateRef}
+              type="button"
+              className={`tb-btn with-label${annotateActive ? ' active' : ''}${openMenu === 'annotate' && !measure ? ' open' : ''}`}
+              title={t('toolbar.annotateTitle')}
+              aria-haspopup="menu"
+              aria-expanded={!measure && openMenu === 'annotate'}
+              disabled={noPages}
+              onClick={() => setOpenMenu((open) => (open === 'annotate' ? null : 'annotate'))}
+              tabIndex={measure ? -1 : undefined}
+            >
+              {tool === 'symbol' ? (
+                <IconCheckCircle />
+              ) : tool === 'shape' ? (
+                <IconShapes />
+              ) : (
+                <IconHighlighter />
+              )}
+              <span className="tb-label">{t('toolbar.annotate')}</span>
+              <IconChevronDown size={13} />
+            </button>
+          </div>
+        ) : null}
+        {show('edit') ? (
+          <div className="toolbar-group" role="group" aria-label={t('toolbar.edit')} data-group="edit">
+            <TbButton
+              icon={<IconSelect />}
+              label={t('toolbar.select')}
+              title={`${t('toolbar.select')} (V)`}
+              active={tool === 'select'}
+              pressed={tool === 'select'}
+              onClick={enterSelect}
+              disabled={noPages}
+            />
+            <TbButton
+              icon={<IconEdit />}
+              label={t('toolbar.edit')}
+              title={`${t('toolbar.edit')} (E)`}
+              active={tool === 'redact'}
+              pressed={tool === 'redact'}
+              onClick={enterRedact}
+              disabled={noPages}
+            />
+            <TbButton
+              icon={<IconMask />}
+              label={t('toolbar.mask')}
+              title={`${t('toolbar.mask')} (M)`}
+              active={tool === 'mask'}
+              pressed={tool === 'mask'}
+              onClick={enterMask}
+              disabled={noPages}
+            />
+            <TbButton
+              icon={<IconUndo />}
+              title={`${t('toolbar.undo')} (Z, Ctrl+Z)`}
+              onClick={() => useStore.getState().undo()}
+              disabled={busy || !canUndo}
+            />
+            <TbButton
+              icon={<IconRedo />}
+              title={`${t('toolbar.redo')} (Ctrl+Y, Ctrl+Shift+Z)`}
+              onClick={() => useStore.getState().redo()}
+              disabled={busy || !canRedo}
+            />
+          </div>
+        ) : null}
+        {show('find') ? (
+          <span className="tb-subgroup" data-group="find">
+            <TbButton
+              icon={<IconSearch />}
+              label={t('toolbar.search')}
+              title={`${t('toolbar.search')} (F, Ctrl+F)`}
+              onClick={() => useStore.getState().openSearch()}
+              disabled={noPages}
+            />
+          </span>
+        ) : null}
         {show('page') ? (
           <div className="toolbar-group" role="group" aria-label={t('sidebar.pages')} data-group="page">
             <TbButton icon={<IconRotateLeft />} title={t('toolbar.rotateLeft')} onClick={() => rotate('left')} disabled={busy || !selected} />
@@ -380,17 +384,20 @@ export function Toolbar({
         >
           <IconMore />
         </button>
-        <button
-          type="button"
-          className="tb-btn with-label"
-          title={`${t('toolbar.print')} (Ctrl+P)`}
-          onClick={() => onPrint(false)}
-          disabled={noPages}
-          tabIndex={measure ? -1 : undefined}
-        >
-          <IconPrint />
-          <span className="tb-label">{t('toolbar.print')}</span>
-        </button>
+        {measure || !collapsed.includes('print') ? (
+          <button
+            type="button"
+            className="tb-btn with-label"
+            data-group="print"
+            title={`${t('toolbar.print')} (Ctrl+P)`}
+            onClick={() => onPrint(false)}
+            disabled={noPages}
+            tabIndex={measure ? -1 : undefined}
+          >
+            <IconPrint />
+            <span className="tb-label">{t('toolbar.print')}</span>
+          </button>
+        ) : null}
         <div className="split-btn">
           <button
             type="button"
@@ -530,7 +537,28 @@ export function Toolbar({
   }
 
   const moreItems: MenuEntry[] = []
+  if (collapsed.includes('insert')) {
+    moreItems.push(
+      { key: 'ins-text', label: t('toolbar.text'), icon: <IconText />, shortcut: 'T', disabled: noPages, onSelect: enterText },
+      { key: 'ins-img', label: t('toolbar.image'), icon: <IconImage />, shortcut: 'I', disabled: busy, onSelect: () => void pickAndInsertImages() },
+      { key: 'ins-sign', label: t('toolbar.sign'), icon: <IconSign />, shortcut: 'G', disabled: noPages, onSelect: onSign },
+      { key: 'ins-sym', label: t('annotate.symbol'), icon: <IconCheckCircle />, disabled: noPages, onSelect: enterSymbol },
+      { key: 'ins-hl', label: t('annotate.highlight'), icon: <IconHighlighter />, shortcut: 'H', disabled: noPages, onSelect: enterHighlight },
+      { key: 'ins-shape', label: t('annotate.shape'), icon: <IconShapes />, disabled: noPages, onSelect: enterShape }
+    )
+  }
+  if (collapsed.includes('edit')) {
+    if (moreItems.length) moreItems.push({ key: 'sep-edit', separator: true })
+    moreItems.push(
+      { key: 'ed-sel', label: t('toolbar.select'), icon: <IconSelect />, shortcut: 'V', disabled: noPages, onSelect: enterSelect },
+      { key: 'ed-red', label: t('toolbar.edit'), icon: <IconEdit />, shortcut: 'E', disabled: noPages, onSelect: enterRedact },
+      { key: 'ed-mask', label: t('toolbar.mask'), icon: <IconMask />, shortcut: 'M', disabled: noPages, onSelect: enterMask },
+      { key: 'ed-undo', label: t('toolbar.undo'), icon: <IconUndo />, shortcut: 'Ctrl+Z', disabled: busy || !canUndo, onSelect: () => useStore.getState().undo() },
+      { key: 'ed-redo', label: t('toolbar.redo'), icon: <IconRedo />, shortcut: 'Ctrl+Y', disabled: busy || !canRedo, onSelect: () => useStore.getState().redo() }
+    )
+  }
   if (collapsed.includes('find')) {
+    if (moreItems.length) moreItems.push({ key: 'sep-find', separator: true })
     moreItems.push({
       key: 'find',
       label: t('toolbar.search'),
@@ -538,6 +566,16 @@ export function Toolbar({
       shortcut: 'F',
       disabled: noPages,
       onSelect: () => useStore.getState().openSearch()
+    })
+  }
+  if (collapsed.includes('print')) {
+    moreItems.push({
+      key: 'more-print',
+      label: t('toolbar.print'),
+      icon: <IconPrint />,
+      shortcut: 'Ctrl+P',
+      disabled: noPages,
+      onSelect: () => onPrint(false)
     })
   }
   if (collapsed.includes('page')) {

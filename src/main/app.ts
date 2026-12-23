@@ -1,6 +1,6 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, protocol, type NativeImage } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, protocol, screen, type NativeImage } from 'electron'
 import { basename, dirname, extname, join, resolve as resolvePath, sep } from 'path'
-import { existsSync, rmSync } from 'fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'fs/promises'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { registerAppInfoIpc } from './appInfo'
@@ -378,26 +378,71 @@ function tessAssetResponse(request: Request): Promise<Response> {
   return net.fetch(pathToFileURL(filePath).href)
 }
 
-// Idle/start MUST be 1:1 square (width === height). Never 4:3 / 1180x885 / 1080x810 / hug-to-content.
-const IDLE_WINDOW = { width: 1000, height: 1000, minWidth: 860, minHeight: 860 }
-const WORK_WINDOW = { width: 1320, height: 860, minWidth: 980, minHeight: 660 }
+const MIN_WINDOW = { width: 380, height: 320 }
+const DEFAULT_WINDOW = { width: 960, height: 740 }
 
-function applyWindowLayout(win: BrowserWindow, idle: boolean): void {
-  if (win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return
-  const next = idle ? IDLE_WINDOW : WORK_WINDOW
-  win.setMinimumSize(next.minWidth, next.minHeight)
-  win.setSize(next.width, next.height)
+interface SavedWindowState {
+  width: number
+  height: number
+  x?: number
+  y?: number
+  maximized?: boolean
+}
+
+function windowStatePath(): string {
+  return join(app.getPath('userData'), 'window-state.json')
+}
+
+function loadWindowState(): SavedWindowState {
+  try {
+    const file = windowStatePath()
+    if (!existsSync(file)) return { ...DEFAULT_WINDOW }
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<SavedWindowState>
+    const width = typeof raw.width === 'number' && Number.isFinite(raw.width) ? Math.max(MIN_WINDOW.width, Math.round(raw.width)) : DEFAULT_WINDOW.width
+    const height = typeof raw.height === 'number' && Number.isFinite(raw.height) ? Math.max(MIN_WINDOW.height, Math.round(raw.height)) : DEFAULT_WINDOW.height
+    const maximized = Boolean(raw.maximized)
+    if (typeof raw.x === 'number' && Number.isFinite(raw.x) && typeof raw.y === 'number' && Number.isFinite(raw.y)) {
+      const x = Math.round(raw.x)
+      const y = Math.round(raw.y)
+      const visible = screen.getAllDisplays().some((d) => {
+        const wa = d.workArea
+        return x + 80 >= wa.x && x < wa.x + wa.width - 80 && y >= wa.y && y < wa.y + wa.height - 80
+      })
+      if (visible) return { width, height, x, y, maximized }
+    }
+    return { width, height, maximized }
+  } catch {
+    return { ...DEFAULT_WINDOW }
+  }
+}
+
+function saveWindowState(win: BrowserWindow, normalBounds?: Electron.Rectangle): void {
+  if (win.isDestroyed()) return
+  try {
+    const maximized = win.isMaximized()
+    const bounds = maximized && normalBounds ? normalBounds : win.getBounds()
+    const state: SavedWindowState = {
+      width: Math.max(MIN_WINDOW.width, bounds.width),
+      height: Math.max(MIN_WINDOW.height, bounds.height),
+      x: bounds.x,
+      y: bounds.y,
+      maximized
+    }
+    writeFileSync(windowStatePath(), JSON.stringify(state), 'utf8')
+  } catch {
+    /* ignore window state write errors */
+  }
 }
 
 function createWindow(): void {
   const icon = iconPath()
-  const idle = pendingPaths.length === 0
-  const size = idle ? IDLE_WINDOW : WORK_WINDOW
+  const saved = loadWindowState()
   const win = new BrowserWindow({
-    width: size.width,
-    height: size.height,
-    minWidth: size.minWidth,
-    minHeight: size.minHeight,
+    width: saved.width,
+    height: saved.height,
+    ...(saved.x !== undefined && saved.y !== undefined ? { x: saved.x, y: saved.y } : {}),
+    minWidth: MIN_WINDOW.width,
+    minHeight: MIN_WINDOW.height,
     title: 'DocuEdit',
     icon,
     backgroundColor: '#202124',
@@ -412,6 +457,28 @@ function createWindow(): void {
     }
   })
 
+  if (saved.maximized) win.maximize()
+
+  let normalBounds: Electron.Rectangle = win.getBounds()
+  let saveTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleSave = (): void => {
+    if (!win.isMaximized() && !win.isMinimized() && !win.isFullScreen()) {
+      normalBounds = win.getBounds()
+    }
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      saveTimer = null
+      saveWindowState(win, normalBounds)
+    }, 250)
+  }
+  win.on('resize', scheduleSave)
+  win.on('move', scheduleSave)
+  win.on('maximize', () => saveWindowState(win, normalBounds))
+  win.on('unmaximize', () => {
+    normalBounds = win.getBounds()
+    saveWindowState(win, normalBounds)
+  })
+
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => {
     if (!isAllowedNavigationUrl(url)) event.preventDefault()
@@ -419,6 +486,11 @@ function createWindow(): void {
 
   mainWindow = win
   win.on('close', (event) => {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    saveWindowState(win, normalBounds)
     if (closeConfirmed.has(win) || isInstallingUpdate()) return
     const contents = win.webContents
     if (contents.isDestroyed() || contents.isLoading() || contents.isCrashed()) return
@@ -485,10 +557,8 @@ if (!gotLock) {
       win.close()
     })
 
-    ipcMain.on('window:idle', (event, idle: boolean) => {
-      const win = BrowserWindow.fromWebContents(event.sender)
-      if (!win) return
-      applyWindowLayout(win, idle)
+    ipcMain.on('window:idle', () => {
+      // Keep the user's chosen window size intact when opening or closing documents.
     })
 
     ipcMain.on('clipboard:writeText', (event, text) => {
