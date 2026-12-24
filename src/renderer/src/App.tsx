@@ -182,8 +182,8 @@ export default function App() {
       if (withCmd && !event.shiftKey && !event.altKey && event.code === 'KeyW') {
         if (document.querySelector('.modal-backdrop')) return
         event.preventDefault()
-        if (event.repeat || useStore.getState().busy) return
-        requestCloseApp()
+        if (event.repeat) return
+        window.api?.confirmClose?.()
         return
       }
       if (withCmd && !event.altKey && event.key === 'Tab') {
