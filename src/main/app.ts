@@ -387,6 +387,39 @@ interface SavedWindowState {
   x?: number
   y?: number
   maximized?: boolean
+  userResized?: boolean
+}
+
+interface PageMetrics {
+  width: number
+  height: number
+  sidebarWidth: number
+}
+
+const pageMetricsByWin = new WeakMap<BrowserWindow, PageMetrics | null>()
+
+function computeDocFitBounds(win: BrowserWindow, metrics: PageMetrics): Electron.Rectangle {
+  const display = screen.getDisplayMatching(win.getBounds())
+  const wa = display.workArea
+  const chromeW = Math.max(0, metrics.sidebarWidth) + 48 + 16
+  const chromeH = 32 + 44 + 64 + 32
+  const maxWinW = Math.max(MIN_WINDOW.width, Math.round(wa.width * 0.9))
+  const maxWinH = Math.max(MIN_WINDOW.height, Math.round(wa.height * 0.88))
+  const ratio = Math.max(0.25, Math.min(4, metrics.width / Math.max(1, metrics.height)))
+
+  let height = maxWinH
+  let availH = Math.max(160, height - chromeH)
+  let width = Math.round(availH * ratio + chromeW)
+  if (width > maxWinW) {
+    width = maxWinW
+    const availW = Math.max(160, width - chromeW)
+    height = Math.round(availW / ratio + chromeH)
+  }
+  width = Math.max(MIN_WINDOW.width, Math.min(maxWinW, width))
+  height = Math.max(MIN_WINDOW.height, Math.min(maxWinH, height))
+  const x = Math.round(wa.x + (wa.width - width) / 2)
+  const y = Math.round(wa.y + (wa.height - height) / 2)
+  return { x, y, width, height }
 }
 
 function windowStatePath(): string {
@@ -396,11 +429,12 @@ function windowStatePath(): string {
 function loadWindowState(): SavedWindowState {
   try {
     const file = windowStatePath()
-    if (!existsSync(file)) return { ...DEFAULT_WINDOW }
+    if (!existsSync(file)) return { ...DEFAULT_WINDOW, userResized: false }
     const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<SavedWindowState>
     const width = typeof raw.width === 'number' && Number.isFinite(raw.width) ? Math.max(MIN_WINDOW.width, Math.round(raw.width)) : DEFAULT_WINDOW.width
     const height = typeof raw.height === 'number' && Number.isFinite(raw.height) ? Math.max(MIN_WINDOW.height, Math.round(raw.height)) : DEFAULT_WINDOW.height
     const maximized = Boolean(raw.maximized)
+    const userResized = Boolean(raw.userResized)
     if (typeof raw.x === 'number' && Number.isFinite(raw.x) && typeof raw.y === 'number' && Number.isFinite(raw.y)) {
       const x = Math.round(raw.x)
       const y = Math.round(raw.y)
@@ -408,15 +442,15 @@ function loadWindowState(): SavedWindowState {
         const wa = d.workArea
         return x + 80 >= wa.x && x < wa.x + wa.width - 80 && y >= wa.y && y < wa.y + wa.height - 80
       })
-      if (visible) return { width, height, x, y, maximized }
+      if (visible) return { width, height, x, y, maximized, userResized }
     }
-    return { width, height, maximized }
+    return { width, height, maximized, userResized }
   } catch {
-    return { ...DEFAULT_WINDOW }
+    return { ...DEFAULT_WINDOW, userResized: false }
   }
 }
 
-function saveWindowState(win: BrowserWindow, normalBounds?: Electron.Rectangle): void {
+function saveWindowState(win: BrowserWindow, normalBounds?: Electron.Rectangle, userResized = false): void {
   if (win.isDestroyed()) return
   try {
     const maximized = win.isMaximized()
@@ -426,7 +460,8 @@ function saveWindowState(win: BrowserWindow, normalBounds?: Electron.Rectangle):
       height: Math.max(MIN_WINDOW.height, bounds.height),
       x: bounds.x,
       y: bounds.y,
-      maximized
+      maximized,
+      userResized
     }
     writeFileSync(windowStatePath(), JSON.stringify(state), 'utf8')
   } catch {
@@ -437,6 +472,7 @@ function saveWindowState(win: BrowserWindow, normalBounds?: Electron.Rectangle):
 function createWindow(): void {
   const icon = iconPath()
   const saved = loadWindowState()
+  let userResized = Boolean(saved.userResized)
   const win = new BrowserWindow({
     width: saved.width,
     height: saved.height,
@@ -468,15 +504,26 @@ function createWindow(): void {
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       saveTimer = null
-      saveWindowState(win, normalBounds)
+      saveWindowState(win, normalBounds, userResized)
     }, 250)
   }
+  // Fires ONLY on manual user edge/corner drags — never on maximize/unmaximize or programmatic setBounds.
+  win.on('will-resize', () => {
+    userResized = true
+  })
   win.on('resize', scheduleSave)
   win.on('move', scheduleSave)
-  win.on('maximize', () => saveWindowState(win, normalBounds))
+  win.on('maximize', () => saveWindowState(win, normalBounds, userResized))
   win.on('unmaximize', () => {
-    normalBounds = win.getBounds()
-    saveWindowState(win, normalBounds)
+    const metrics = pageMetricsByWin.get(win)
+    if (!userResized && metrics && metrics.width > 0 && metrics.height > 0) {
+      const fit = computeDocFitBounds(win, metrics)
+      win.setBounds(fit)
+      normalBounds = fit
+    } else {
+      normalBounds = win.getBounds()
+    }
+    saveWindowState(win, normalBounds, userResized)
   })
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -490,7 +537,7 @@ function createWindow(): void {
       clearTimeout(saveTimer)
       saveTimer = null
     }
-    saveWindowState(win, normalBounds)
+    saveWindowState(win, normalBounds, userResized)
     if (closeConfirmed.has(win) || isInstallingUpdate()) return
     const contents = win.webContents
     if (contents.isDestroyed() || contents.isLoading() || contents.isCrashed()) return
@@ -559,6 +606,32 @@ if (!gotLock) {
 
     ipcMain.on('window:idle', () => {
       // Keep the user's chosen window size intact when opening or closing documents.
+    })
+
+    ipcMain.on('window:pageMetrics', (event, raw: unknown) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      if (!win || win.isDestroyed()) return
+      if (!raw || typeof raw !== 'object') {
+        pageMetricsByWin.set(win, null)
+        return
+      }
+      const m = raw as Partial<PageMetrics>
+      if (
+        typeof m.width === 'number' &&
+        Number.isFinite(m.width) &&
+        m.width > 0 &&
+        typeof m.height === 'number' &&
+        Number.isFinite(m.height) &&
+        m.height > 0
+      ) {
+        pageMetricsByWin.set(win, {
+          width: m.width,
+          height: m.height,
+          sidebarWidth: typeof m.sidebarWidth === 'number' && Number.isFinite(m.sidebarWidth) ? Math.max(0, m.sidebarWidth) : 156
+        })
+      } else {
+        pageMetricsByWin.set(win, null)
+      }
     })
 
     ipcMain.on('clipboard:writeText', (event, text) => {

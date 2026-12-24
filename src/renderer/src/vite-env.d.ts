@@ -80,6 +80,7 @@ interface Window {
     pathForFile?: (file: File) => string
     onOpenPaths: (callback: (paths: string[]) => void) => () => void
     setIdleWindow: (idle: boolean) => void
+    setPageMetrics?: (metrics: { width: number; height: number; sidebarWidth: number } | null) => void
     onCloseRequest?: (callback: () => void) => () => void
     confirmClose?: () => void
     writeClipboard: (text: string) => boolean

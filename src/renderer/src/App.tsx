@@ -399,6 +399,18 @@ export default function App() {
   }, [documents.length === 0])
 
   useEffect(() => {
+    if (!selectedPage) {
+      window.api?.setPageMetrics?.(null)
+      return
+    }
+    window.api?.setPageMetrics?.({
+      width: selectedPage.width,
+      height: selectedPage.height,
+      sidebarWidth: overview ? 0 : sidebarCollapsed ? 36 : 156
+    })
+  }, [selectedPage?.width, selectedPage?.height, sidebarCollapsed, overview])
+
+  useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => useStore.getState().setToast(null), 3200)
     return () => window.clearTimeout(timer)

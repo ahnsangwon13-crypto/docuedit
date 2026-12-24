@@ -70,6 +70,8 @@ contextBridge.exposeInMainWorld('api', {
     }
   },
   setIdleWindow: (idle: boolean) => ipcRenderer.send('window:idle', idle),
+  setPageMetrics: (metrics: { width: number; height: number; sidebarWidth: number } | null) =>
+    ipcRenderer.send('window:pageMetrics', metrics),
   onCloseRequest: (callback: () => void) => {
     const listener = (): void => callback()
     ipcRenderer.on('app:close-request', listener)
