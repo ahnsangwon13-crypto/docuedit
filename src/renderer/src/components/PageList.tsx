@@ -15,11 +15,13 @@ import { useT } from '../lib/i18n'
 import { setViewMode, useViewMode } from '../lib/prefs'
 import { appendDocuments } from '../lib/tools'
 import { BLANK_IMAGE, useThumbnail } from '../lib/thumbs'
-import { IconPlus, IconScroll, IconSidebar } from './icons'
+import { IconPlus, IconReorder, IconScroll, IconSidebar } from './icons'
 
 interface PageListProps {
   collapsed: boolean
   onToggleCollapse: () => void
+  overview: boolean
+  onToggleOverview: () => void
 }
 
 function SortablePage({ page, selected }: { page: PageItem; selected: boolean }) {
@@ -80,7 +82,7 @@ function OutlineBranch({
   ))
 }
 
-export function PageList({ collapsed, onToggleCollapse }: PageListProps) {
+export function PageList({ collapsed, onToggleCollapse, overview, onToggleOverview }: PageListProps) {
   const t = useT()
   const activeDoc = useStore((s) => s.documents.find((doc) => doc.id === s.activeDocId))
   const pages = useStore((s) => s.pages)
@@ -122,6 +124,17 @@ export function PageList({ collapsed, onToggleCollapse }: PageListProps) {
           onClick={onToggleCollapse}
         >
           <IconSidebar size={16} />
+        </button>
+        <button
+          type="button"
+          className={`sidebar-toggle-btn${overview ? ' active' : ''}`}
+          title={t('toolbar.reorder')}
+          aria-label={t('toolbar.reorder')}
+          aria-pressed={overview}
+          onClick={onToggleOverview}
+          disabled={pages.length === 0}
+        >
+          <IconReorder size={15} />
         </button>
       </aside>
     )
@@ -166,6 +179,17 @@ export function PageList({ collapsed, onToggleCollapse }: PageListProps) {
             onClick={() => setViewMode(viewMode === 'continuous' ? 'single' : 'continuous')}
           >
             <IconScroll size={15} />
+          </button>
+          <button
+            type="button"
+            className={`sidebar-toggle-btn${overview ? ' active' : ''}`}
+            title={t('toolbar.reorder')}
+            aria-label={t('toolbar.reorder')}
+            aria-pressed={overview}
+            onClick={onToggleOverview}
+            disabled={pages.length === 0}
+          >
+            <IconReorder size={15} />
           </button>
           <button
             type="button"

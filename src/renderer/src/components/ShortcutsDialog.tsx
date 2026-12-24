@@ -40,7 +40,8 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
       ['Space + 드래그', '화면 끌기 (손바닥 이동)'],
       ['휠 / PageUp·PageDown / ←·→', '이전 / 다음 페이지'],
       ['Ctrl + B', '페이지 목록 접기 / 펼치기'],
-      ['Ctrl + W / Ctrl + Tab', '탭 닫기 / 전환'],
+      ['Ctrl + W', '프로그램 닫기'],
+      ['Ctrl + Tab', '열린 탭 전환'],
       ['F1 / ?', '단축키 안내 열기'],
       ['Esc', '선택 모드로 돌아가기 / 창 닫기']
     ]

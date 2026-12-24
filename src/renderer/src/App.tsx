@@ -11,7 +11,6 @@ import { PrintPreviewModal } from './components/PrintPreviewModal'
 import { ScanEnhanceModal } from './components/ScanEnhanceModal'
 import { SearchBar } from './components/SearchBar'
 import { PasswordModal } from './components/PasswordModal'
-import { RecoveryDialog, type RecoveryOffer } from './components/RecoveryDialog'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { SignatureModal } from './components/SignatureModal'
 import { Toolbar } from './components/Toolbar'
@@ -20,8 +19,7 @@ import { UnsavedDialog } from './components/UnsavedDialog'
 import { WatermarkModal } from './components/WatermarkModal'
 import { clipboardHasImage, dropImagesOnPage, imageFilesFromPaste, insertClipboardImage, insertPastedImages, isRasterImage, isTypingTarget, ocrPasteBlocked, pasteSignatureClip } from './lib/clipboardImage'
 import { initPrefs } from './lib/prefs'
-import { restoreRecoveryDocuments } from './lib/recovery'
-import { requestCloseDocument, settleDirtyDocuments, unsavedPromptOpen } from './lib/unsaved'
+import { settleDirtyDocuments, unsavedPromptOpen } from './lib/unsaved'
 import { enterCrop, enterHighlight, enterMask, enterRedact, enterSelect, enterText, idleShortcut, openDocuments, pickAndInsertImages } from './lib/tools'
 import { openedToFiles, tagSourcePath } from './lib/files'
 import { koreanFonts } from './lib/fonts'
@@ -47,8 +45,6 @@ export default function App() {
   const [scanEnhanceOpen, setScanEnhanceOpen] = useState(false)
   const [pdfSaveTab, setPdfSaveTab] = useState<'optimize' | 'split' | null>(null)
   const [printPreview, setPrintPreview] = useState<{ initialRange: 'all' | 'current' } | null>(null)
-  const [recoveryOffer, setRecoveryOffer] = useState<RecoveryOffer | null>(null)
-  const [restoring, setRestoring] = useState(false)
   const [updateOffer, setUpdateOffer] = useState<{
     version: string
     notes: string[]
@@ -92,11 +88,8 @@ export default function App() {
         if (alive && offer) setUpdateOffer(offer)
       })
       .catch(() => undefined)
-    void window.api?.checkRecovery?.()
-      .then((found) => {
-        if (alive && found) setRecoveryOffer(found)
-      })
-      .catch(() => undefined)
+    // Crash-recovery popup is disabled; silently remove any leftover recovery cache.
+    void window.api?.clearRecovery?.().catch(() => undefined)
     return () => {
       alive = false
     }
@@ -112,13 +105,17 @@ export default function App() {
     })
   }, [])
 
+  function requestCloseApp(): void {
+    if (unsavedPromptOpen()) return
+    void settleDirtyDocuments('app').then((ok) => {
+      if (ok) window.api?.confirmClose?.()
+    })
+  }
+
   useEffect(() => {
     if (!window.api?.onCloseRequest) return
     return window.api.onCloseRequest(() => {
-      if (unsavedPromptOpen()) return
-      void settleDirtyDocuments('app').then((ok) => {
-        if (ok) window.api.confirmClose?.()
-      })
+      requestCloseApp()
     })
   }, [])
 
@@ -184,11 +181,9 @@ export default function App() {
       }
       if (withCmd && !event.shiftKey && !event.altKey && event.code === 'KeyW') {
         if (document.querySelector('.modal-backdrop')) return
-        const state = useStore.getState()
-        if (state.busy || state.documents.length === 0 || !state.activeDocId) return
         event.preventDefault()
-        if (event.repeat) return
-        void requestCloseDocument(state.activeDocId)
+        if (event.repeat || useStore.getState().busy) return
+        requestCloseApp()
         return
       }
       if (withCmd && !event.altKey && event.key === 'Tab') {
@@ -477,6 +472,8 @@ export default function App() {
               <PageList
                 collapsed={sidebarCollapsed}
                 onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+                overview={overview}
+                onToggleOverview={() => setOverview((v) => !v)}
               />
               <div className="stage-area">
                 <PageCanvas />
@@ -531,25 +528,6 @@ export default function App() {
         <PrintPreviewModal
           initialRange={printPreview.initialRange}
           onClose={() => setPrintPreview(null)}
-        />
-      ) : null}
-      {recoveryOffer ? (
-        <RecoveryDialog
-          offer={recoveryOffer}
-          busy={restoring}
-          onRestore={() => {
-            setRestoring(true)
-            void restoreRecoveryDocuments()
-              .then((loaded) => {
-                if (loaded) useStore.getState().restoreDocuments(loaded.documents, loaded.activeDocId)
-                setRecoveryOffer(null)
-              })
-              .finally(() => setRestoring(false))
-          }}
-          onDiscard={() => {
-            void window.api?.clearRecovery?.()
-            setRecoveryOffer(null)
-          }}
         />
       ) : null}
       {updateOffer ? <UpdateDialog offer={updateOffer} onLater={() => setUpdateOffer(null)} /> : null}

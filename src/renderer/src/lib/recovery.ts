@@ -5,13 +5,8 @@ const savedUrlToFile = new Map<string, { file: string; mime: string }>()
 let timer = 0
 let inFlight = false
 
-export function scheduleRecoverySave(getState: () => { documents: OpenDocument[]; activeDocId: string | null }): void {
-  if (!window.api?.saveRecovery) return
-  window.clearTimeout(timer)
-  timer = window.setTimeout(() => {
-    timer = 0
-    void flushRecovery(getState)
-  }, 2500)
+export function scheduleRecoverySave(_getState: () => { documents: OpenDocument[]; activeDocId: string | null }): void {
+  // Crash-recovery autosave and restore popup are disabled by user preference.
 }
 
 async function flushRecovery(getState: () => { documents: OpenDocument[]; activeDocId: string | null }): Promise<void> {
