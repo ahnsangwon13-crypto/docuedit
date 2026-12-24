@@ -77,6 +77,11 @@ interface Window {
     openFiles: () => Promise<OpenedFile[]>
     openImages: () => Promise<OpenedFile[]>
     readPaths: (paths: string[]) => Promise<OpenedFile[]>
+    openRecentFile: (filePath: string) => Promise<{
+      ok: boolean
+      missing?: boolean
+      file?: { name: string; mime: string; path: string; data: ArrayBuffer }
+    }>
     pathForFile?: (file: File) => string
     onOpenPaths: (callback: (paths: string[]) => void) => () => void
     setIdleWindow: (idle: boolean) => void

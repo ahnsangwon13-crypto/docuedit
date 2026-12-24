@@ -49,6 +49,25 @@ contextBridge.exposeInMainWorld('api', {
     return readPaths(paths)
   },
   readPaths,
+  openRecentFile: async (filePath: string) => {
+    const result = (await ipcRenderer.invoke('fs:openRecentFile', filePath)) as {
+      ok: boolean
+      missing?: boolean
+      file?: { name: string; mime: string; path: string; data: unknown }
+    }
+    if (!result?.ok || !result.file) {
+      return { ok: false, ...(result?.missing ? { missing: true } : {}) }
+    }
+    return {
+      ok: true,
+      file: {
+        name: result.file.name,
+        mime: result.file.mime,
+        path: result.file.path,
+        data: toArrayBuffer(result.file.data)
+      }
+    }
+  },
   pathForFile: (file: File) => {
     try {
       const filePath = webUtils.getPathForFile(file)

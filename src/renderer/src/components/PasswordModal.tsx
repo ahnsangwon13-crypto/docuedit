@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useT } from '../lib/i18n'
 import {
   cancelPdfPassword,
   getPasswordPromptState,
@@ -7,6 +8,7 @@ import {
 } from '../lib/passwordPrompt'
 
 export function PasswordModal() {
+  const t = useT()
   const prompt = useSyncExternalStore(
     subscribePasswordPrompt,
     getPasswordPromptState,
@@ -49,9 +51,9 @@ export function PasswordModal() {
   return (
     <div className="modal-backdrop password-backdrop" onClick={() => cancelPdfPassword()}>
       <div className="modal" onClick={(event) => event.stopPropagation()}>
-        <h2>비밀번호 필요</h2>
+        <h2>{t('password.title')}</h2>
         <p className="modal-file">{prompt.fileName}</p>
-        <p className="modal-hint">이 파일은 비밀번호로 보호되어 있습니다.</p>
+        <p className="modal-hint">{t('password.hint')}</p>
         <form
           onSubmit={(event) => {
             event.preventDefault()
@@ -64,21 +66,21 @@ export function PasswordModal() {
             className="modal-password"
             value={value}
             onChange={(event) => setValue(event.target.value)}
-            placeholder="비밀번호"
+            placeholder={t('password.placeholder')}
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
             disabled={checking}
           />
           {prompt.incorrect ? (
-            <p className="modal-error">비밀번호가 올바르지 않습니다. 다시 입력해 주세요.</p>
+            <p className="modal-error">{t('password.incorrect')}</p>
           ) : null}
           <div className="modal-actions">
             <button type="button" onClick={() => cancelPdfPassword()}>
-              취소
+              {t('common.cancel')}
             </button>
             <button type="submit" className="primary" disabled={!value || checking}>
-              확인
+              {t('common.confirm')}
             </button>
           </div>
         </form>

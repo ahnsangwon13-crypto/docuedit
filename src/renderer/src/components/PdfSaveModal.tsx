@@ -162,7 +162,7 @@ export function PdfSaveModal({
       })
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'PDF 저장에 실패했습니다.')
+      setError(err instanceof Error ? err.message : t('pdfSave.saveError'))
     } finally {
       setBusy(false)
     }
@@ -176,7 +176,7 @@ export function PdfSaveModal({
       await onSplitSave(splitState.groups)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'PDF 분할 저장에 실패했습니다.')
+      setError(err instanceof Error ? err.message : t('pdfSave.splitError'))
     } finally {
       setBusy(false)
     }
@@ -217,7 +217,7 @@ export function PdfSaveModal({
         </div>
 
         <p className="modal-file" style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>
-          {defaultName} ({pages.length}쪽)
+          {defaultName} ({t('sidebar.pageCount', { count: pages.length })})
         </p>
 
         {/* Tab switcher */}
@@ -411,7 +411,7 @@ export function PdfSaveModal({
                         color: 'var(--muted)'
                       }}
                     >
-                      {chip}쪽
+                      {t('pdfSave.pageRangeChip', { range: chip })}
                     </span>
                   ))}
                   {splitState.groups.length > previewChips.length ? (

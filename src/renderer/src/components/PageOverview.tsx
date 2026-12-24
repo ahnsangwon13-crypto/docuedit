@@ -12,6 +12,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import type { PageItem } from '../types'
 import { useStore } from '../store'
+import { useT } from '../lib/i18n'
 import { BLANK_IMAGE, useThumbnail } from '../lib/thumbs'
 import { IconCheckSquare, IconExport, IconRotateLeft, IconRotateRight, IconTrash } from './icons'
 
@@ -43,6 +44,7 @@ function OverviewCard({
   onPick: (id: string, event: MouseEvent) => void
   onOpen: (id: string) => void
 }) {
+  const t = useT()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: page.id })
   const thumb = useThumbnail(page.imageUrl)
 
@@ -60,7 +62,7 @@ function OverviewCard({
     >
       <img
         src={thumb ?? BLANK_IMAGE}
-        alt={`${index + 1}페이지`}
+        alt={t('page.n', { n: index + 1 })}
         draggable={false}
         style={{ aspectRatio: `${page.width} / ${page.height}` }}
       />
@@ -70,6 +72,7 @@ function OverviewCard({
 }
 
 export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
+  const t = useT()
   const pages = useStore((s) => s.pages)
   const selectedId = useStore((s) => s.selectedId)
   const [selected, setSelected] = useState<string[]>(() => (selectedId ? [selectedId] : []))
@@ -152,17 +155,17 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
   const moving = dragId && selected.includes(dragId) ? new Set(selected) : new Set<string>()
 
   return (
-    <div className="overview" role="listbox" aria-label="전체 페이지" aria-multiselectable="true">
+    <div className="overview" role="listbox" aria-label={t('overview.ariaLabel')} aria-multiselectable="true">
       <div className="overview-toolbar">
-        <p className="overview-hint">Ctrl로 여러 장, Shift로 범위를 고른 뒤 끌어다 놓거나 아래 작업으로 한 번에 처리할 수 있습니다.</p>
+        <p className="overview-hint">{t('overview.hint')}</p>
         <div className="overview-actions">
-          <span className="overview-count">{selected.length}장 선택됨</span>
+          <span className="overview-count">{t('overview.selectedCount', { count: selected.length })}</span>
           <button
             type="button"
             onClick={() => setSelected(selected.length === pages.length ? (pages[0] ? [pages[0].id] : []) : pages.map((p) => p.id))}
           >
             <IconCheckSquare />
-            <span>{selected.length === pages.length ? '선택 해제' : '전체 선택'}</span>
+            <span>{selected.length === pages.length ? t('overview.deselectAll') : t('overview.selectAll')}</span>
           </button>
           <button
             type="button"
@@ -170,7 +173,7 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
             onClick={() => void useStore.getState().rotatePages(selected, 'left')}
           >
             <IconRotateLeft />
-            <span>왼쪽 회전</span>
+            <span>{t('toolbar.rotateLeft')}</span>
           </button>
           <button
             type="button"
@@ -178,7 +181,7 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
             onClick={() => void useStore.getState().rotatePages(selected, 'right')}
           >
             <IconRotateRight />
-            <span>오른쪽 회전</span>
+            <span>{t('toolbar.rotateRight')}</span>
           </button>
           <button
             type="button"
@@ -187,7 +190,7 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
             onClick={() => void useStore.getState().exportSelectedPagesPdf(selected)}
           >
             <IconExport />
-            <span>선택 PDF 추출</span>
+            <span>{t('overview.exportSelected')}</span>
           </button>
           <button
             type="button"
@@ -196,7 +199,7 @@ export function PageOverview({ onOpen }: { onOpen: (id: string) => void }) {
             onClick={() => useStore.getState().deletePages(selected)}
           >
             <IconTrash />
-            <span>선택 삭제</span>
+            <span>{t('overview.deleteSelected')}</span>
           </button>
         </div>
       </div>

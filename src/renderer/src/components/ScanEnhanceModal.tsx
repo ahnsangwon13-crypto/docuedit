@@ -99,7 +99,7 @@ export function ScanEnhanceModal({ page, onApply, onClose }: ScanEnhanceModalPro
         .catch((err) => {
           if (cancelled) return
           setRendering(false)
-          setError(err instanceof Error ? err.message : '미리보기를 만들지 못했습니다.')
+          setError(err instanceof Error ? err.message : t('scan.previewError'))
         })
     }, 120)
 
@@ -107,7 +107,7 @@ export function ScanEnhanceModal({ page, onApply, onClose }: ScanEnhanceModalPro
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [page.imageUrl, filter, brightness, contrast, usePerspective, editingCorners, corners])
+  }, [page.imageUrl, filter, brightness, contrast, usePerspective, editingCorners, corners, t])
 
   function updateCornerFromPointer(clientX: number, clientY: number, index: number): void {
     const box = stageBoxRef.current?.getBoundingClientRect()
@@ -161,7 +161,7 @@ export function ScanEnhanceModal({ page, onApply, onClose }: ScanEnhanceModalPro
       onApply(enhanced)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '스캔 보정에 실패했습니다.')
+      setError(err instanceof Error ? err.message : t('scan.applyError'))
     } finally {
       setApplying(false)
     }

@@ -187,12 +187,14 @@ export async function filesToPageGroups(
   files: File[],
   onProgress?: (message: string) => void,
   /** Called as each PDF page is ready with the pages read so far; the final group holds the same items. */
-  onPartial?: (file: File, group: PageGroup) => void
+  onPartial?: (file: File, group: PageGroup) => void,
+  signal?: AbortSignal
 ): Promise<{ groups: PageGroup[]; skippedPassword: string[] }> {
   const groups: PageGroup[] = []
   const skippedPassword: string[] = []
 
   for (const file of files) {
+    if (signal?.aborted) break
     if (!isSupportedFile(file)) continue
     const pages: PageItem[] = []
     let outline: PdfOutlineItem[] | undefined
@@ -206,10 +208,11 @@ export async function filesToPageGroups(
             onProgress?.(`${file.name} ${current}/${total} 페이지`)
           },
           (item) => {
+            if (signal?.aborted) return
             pages.push(toPageItem(file.name, item))
             onPartial?.(file, { name: fileLabel(file.name), pages: [...pages], file, outline })
           },
-          undefined,
+          signal,
           (items) => {
             outline = items.length > 0 ? items : undefined
           }
@@ -224,6 +227,7 @@ export async function filesToPageGroups(
     } else if (isWord(file)) {
       onProgress?.(`${file.name} Word 문서를 PDF로 변환하는 중`)
       const pdfBytes = await window.api.wordToPdf(await file.arrayBuffer(), file.name)
+      if (signal?.aborted) break
       const pdfFile = new File([pdfBytes], `${fileStem(file.name)}.pdf`, { type: 'application/pdf' })
       onProgress?.(`${file.name} 페이지를 읽는 중`)
       await pdfFileToPages(
@@ -232,10 +236,11 @@ export async function filesToPageGroups(
           onProgress?.(`${file.name} ${current}/${total} 페이지`)
         },
         (item) => {
+          if (signal?.aborted) return
           pages.push(toPageItem(file.name, item))
           onPartial?.(file, { name: fileLabel(file.name), pages: [...pages], file, outline })
         },
-        undefined,
+        signal,
         (items) => {
           outline = items.length > 0 ? items : undefined
         }
@@ -247,6 +252,7 @@ export async function filesToPageGroups(
       }
       onProgress?.(`${file.name} 문서를 PDF로 변환하는 중`)
       const pdfBytes = await api.officeToPdf(await file.arrayBuffer(), file.name)
+      if (signal?.aborted) break
       const pdfFile = new File([pdfBytes], `${fileStem(file.name)}.pdf`, { type: 'application/pdf' })
       onProgress?.(`${file.name} 페이지를 읽는 중`)
       await pdfFileToPages(
@@ -255,10 +261,11 @@ export async function filesToPageGroups(
           onProgress?.(`${file.name} ${current}/${total} 페이지`)
         },
         (item) => {
+          if (signal?.aborted) return
           pages.push(toPageItem(file.name, item))
           onPartial?.(file, { name: fileLabel(file.name), pages: [...pages], file, outline })
         },
-        undefined,
+        signal,
         (items) => {
           outline = items.length > 0 ? items : undefined
         }
@@ -266,6 +273,10 @@ export async function filesToPageGroups(
     } else {
       onProgress?.(`${file.name} 불러오는 중`)
       const image = await fileToImageUrl(file)
+      if (signal?.aborted) {
+        if (image.url.startsWith('blob:')) URL.revokeObjectURL(image.url)
+        break
+      }
       pages.push({
         id: crypto.randomUUID(),
         sourceName: file.name,
@@ -276,6 +287,8 @@ export async function filesToPageGroups(
         overlays: []
       })
     }
+
+    if (signal?.aborted) break
 
     if (pages.length > 0) {
       const sourcePath = sourcePathOf(file)

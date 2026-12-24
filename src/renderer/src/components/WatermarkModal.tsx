@@ -11,16 +11,20 @@ export interface WatermarkModalProps {
   onClose: () => void
 }
 
-const PRESETS = ['사본', '대외비', '제출용', '기밀'] as const
-
-const COLORS = [
-  { value: '#64748b', label: '회색' },
-  { value: '#1d4ed8', label: '파랑' },
-  { value: '#dc2626', label: '빨강' }
+const PRESET_KEYS = [
+  'watermark.presetCopy',
+  'watermark.presetConfidential',
+  'watermark.presetSubmission',
+  'watermark.presetSecret'
 ] as const
 
-const DEFAULT_CONFIG: WatermarkConfig = {
-  text: '사본',
+const COLORS = [
+  { value: '#64748b', labelKey: 'color.gray' },
+  { value: '#1d4ed8', labelKey: 'color.blue' },
+  { value: '#dc2626', labelKey: 'color.red' }
+] as const
+
+const DEFAULT_CONFIG: Omit<WatermarkConfig, 'text'> = {
   color: '#64748b',
   opacity: 0.22,
   angle: -45,
@@ -36,7 +40,7 @@ export function WatermarkModal({
   onClose
 }: WatermarkModalProps) {
   const t = useT()
-  const [text, setText] = useState(initial?.text ?? DEFAULT_CONFIG.text)
+  const [text, setText] = useState(() => initial?.text ?? t('watermark.presetCopy'))
   const [color, setColor] = useState(initial?.color ?? DEFAULT_CONFIG.color)
   const [opacity, setOpacity] = useState(
     Math.min(0.5, Math.max(0.1, initial?.opacity ?? DEFAULT_CONFIG.opacity))
@@ -170,11 +174,12 @@ export function WatermarkModal({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('watermark.presets')}</span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {PRESETS.map((preset) => {
+              {PRESET_KEYS.map((presetKey) => {
+                const preset = t(presetKey)
                 const active = text === preset
                 return (
                   <button
-                    key={preset}
+                    key={presetKey}
                     type="button"
                     onClick={() => setText(preset)}
                     style={{
@@ -217,19 +222,22 @@ export function WatermarkModal({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('watermark.color')}</span>
               <div style={{ display: 'flex', gap: 6 }}>
-                {COLORS.map((item) => (
-                  <button
-                    key={item.value}
-                    type="button"
-                    className={`sig-color-btn${color === item.value ? ' active' : ''}`}
-                    title={item.label}
-                    aria-label={item.label}
-                    aria-pressed={color === item.value}
-                    onClick={() => setColor(item.value)}
-                  >
-                    <span className="sig-color-swatch" style={{ backgroundColor: item.value }} />
-                  </button>
-                ))}
+                {COLORS.map((item) => {
+                  const colorLabel = t(item.labelKey)
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className={`sig-color-btn${color === item.value ? ' active' : ''}`}
+                      title={colorLabel}
+                      aria-label={colorLabel}
+                      aria-pressed={color === item.value}
+                      onClick={() => setColor(item.value)}
+                    >
+                      <span className="sig-color-swatch" style={{ backgroundColor: item.value }} />
+                    </button>
+                  )
+                })}
               </div>
             </div>
 

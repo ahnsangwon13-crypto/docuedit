@@ -19,6 +19,7 @@ import { UnsavedDialog } from './components/UnsavedDialog'
 import { WatermarkModal } from './components/WatermarkModal'
 import { clipboardHasImage, dropImagesOnPage, imageFilesFromPaste, insertClipboardImage, insertPastedImages, isRasterImage, isTypingTarget, ocrPasteBlocked, pasteSignatureClip } from './lib/clipboardImage'
 import { initPrefs } from './lib/prefs'
+import { useT } from './lib/i18n'
 import { settleDirtyDocuments, unsavedPromptOpen } from './lib/unsaved'
 import { enterCrop, enterHighlight, enterMask, enterRedact, enterSelect, enterText, idleShortcut, openDocuments, pickAndInsertImages } from './lib/tools'
 import { openedToFiles, tagSourcePath } from './lib/files'
@@ -28,11 +29,13 @@ import { useStore } from './store'
 const SIDEBAR_COLLAPSED_KEY = 'docuedit.sidebarCollapsed'
 
 export default function App() {
+  const t = useT()
   const documents = useStore((s) => s.documents)
   const activeDocId = useStore((s) => s.activeDocId)
   const pages = useStore((s) => s.pages)
   const selectedId = useStore((s) => s.selectedId)
   const busy = useStore((s) => s.busy)
+  const canCancelBusy = useStore((s) => s.canCancelBusy)
   const status = useStore((s) => s.status)
   const toast = useStore((s) => s.toast)
   const activeDoc = documents.find((doc) => doc.id === activeDocId)
@@ -375,8 +378,9 @@ export default function App() {
       if (event.key !== 'Delete' && event.key !== 'Backspace') return
       if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       const state = useStore.getState()
-      if (state.selectedOverlayId && state.selectedId) {
-        state.removeOverlay(state.selectedId, state.selectedOverlayId)
+      if (state.selectedOverlayIds.length > 0 && state.selectedId) {
+        if (state.selectedOverlayIds.length > 1) state.removeOverlays(state.selectedId, state.selectedOverlayIds)
+        else state.removeOverlay(state.selectedId, state.selectedOverlayIds[0])
         return
       }
       if (state.selectedId) state.deletePage(state.selectedId)
@@ -496,7 +500,22 @@ export default function App() {
         </div>
       )}
       <DocTabs />
-      {busy ? <div className="busy-mask">{status || '처리 중'}</div> : null}
+      {busy ? (
+        <div className="busy-mask" role="status" aria-live="polite">
+          <div className="busy-pill">
+            <span>{status || t('common.processing')}</span>
+            {canCancelBusy ? (
+              <button
+                type="button"
+                className="status-cancel-btn"
+                onClick={() => useStore.getState().cancelBusy()}
+              >
+                {t('busy.cancel')}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {signOpen ? <SignatureModal onClose={() => setSignOpen(false)} /> : null}
       {aboutOpen ? <AboutDialog onClose={() => setAboutOpen(false)} /> : null}
       {shortcutsOpen ? <ShortcutsDialog onClose={() => setShortcutsOpen(false)} /> : null}

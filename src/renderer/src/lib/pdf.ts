@@ -539,9 +539,17 @@ export async function pdfFileToPages(
   try {
     pdf = await loadingTask.promise
     clearPasswordPrompt()
+    if (signal?.aborted) {
+      await pdf.destroy()
+      return []
+    }
 
     if (onOutline) {
       const outline = await extractPdfOutline(pdf as unknown as OutlineReadablePdf)
+      if (signal?.aborted) {
+        await pdf.destroy()
+        return []
+      }
       onOutline(outline)
     }
 

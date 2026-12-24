@@ -2,20 +2,21 @@ import type { CSSProperties } from 'react'
 import { MAX_TEXT_FONT, MIN_TEXT_FONT, type TextOverlay } from '../types'
 import { useStore } from '../store'
 import { useKoreanFonts } from '../lib/fonts'
+import { useT } from '../lib/i18n'
 import { rememberFontFamily } from '../lib/textMetrics'
 import { IconAlignCenter, IconAlignLeft, IconAlignRight } from './icons'
 
 const ALIGN_OPTIONS = [
-  { value: 'left', label: '왼쪽 정렬', Icon: IconAlignLeft },
-  { value: 'center', label: '가운데 정렬', Icon: IconAlignCenter },
-  { value: 'right', label: '오른쪽 정렬', Icon: IconAlignRight }
+  { value: 'left', labelKey: 'textFmt.alignLeft', Icon: IconAlignLeft },
+  { value: 'center', labelKey: 'textFmt.alignCenter', Icon: IconAlignCenter },
+  { value: 'right', labelKey: 'textFmt.alignRight', Icon: IconAlignRight }
 ] as const
 
 const TEXT_COLORS = [
-  { value: '#111827', label: '검정' },
-  { value: '#1d4ed8', label: '파랑' },
-  { value: '#dc2626', label: '빨강' },
-  { value: '#15803d', label: '초록' }
+  { value: '#111827', labelKey: 'color.black' },
+  { value: '#1d4ed8', labelKey: 'color.blue' },
+  { value: '#dc2626', labelKey: 'color.red' },
+  { value: '#15803d', labelKey: 'color.green' }
 ] as const
 
 function patchSelectedText(partial: Partial<TextOverlay>): void {
@@ -46,6 +47,7 @@ export function OverlayTextToolbar({
   docked?: boolean
   style?: CSSProperties
 }) {
+  const t = useT()
   const page = useStore((s) => s.pages.find((item) => item.id === s.selectedId))
   const fonts = useKoreanFonts()
   if (!page) return null
@@ -57,13 +59,13 @@ export function OverlayTextToolbar({
       className={className}
       style={docked ? undefined : style}
       role="toolbar"
-      aria-label="텍스트 서식"
+      aria-label={t('textFmt.toolbar')}
       onMouseDown={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
       <select
-        aria-label="글꼴"
+        aria-label={t('textFmt.font')}
         value={overlay.fontFamily}
         onChange={(event) => {
           rememberFontFamily(event.target.value)
@@ -81,8 +83,8 @@ export function OverlayTextToolbar({
       </select>
       <button
         type="button"
-        title="글자 작게"
-        aria-label="글자 작게"
+        title={t('textFmt.sizeDec')}
+        aria-label={t('textFmt.sizeDec')}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => patchSelectedText({ fontSize: clampFontSize(overlay.fontSize - 2) })}
       >
@@ -93,7 +95,7 @@ export function OverlayTextToolbar({
         type="number"
         min={MIN_TEXT_FONT}
         max={MAX_TEXT_FONT}
-        aria-label="글자 크기"
+        aria-label={t('textFmt.size')}
         value={overlay.fontSize}
         onChange={(event) => {
           const next = Number(event.target.value)
@@ -103,8 +105,8 @@ export function OverlayTextToolbar({
       />
       <button
         type="button"
-        title="글자 크게"
-        aria-label="글자 크게"
+        title={t('textFmt.sizeInc')}
+        aria-label={t('textFmt.sizeInc')}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => patchSelectedText({ fontSize: clampFontSize(overlay.fontSize + 2) })}
       >
@@ -113,8 +115,8 @@ export function OverlayTextToolbar({
       <button
         type="button"
         className={overlay.bold ? 'active' : ''}
-        title="굵게"
-        aria-label="굵게"
+        title={t('textFmt.bold')}
+        aria-label={t('textFmt.bold')}
         aria-pressed={overlay.bold}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => patchSelectedText({ bold: !overlay.bold })}
@@ -122,24 +124,27 @@ export function OverlayTextToolbar({
         B
       </button>
       <span className="overlay-tb-sep" aria-hidden="true" />
-      <div className="color-swatches" role="group" aria-label="글자 색">
-        {TEXT_COLORS.map((swatch) => (
-          <button
-            key={swatch.value}
-            type="button"
-            className={`color-dot${overlay.color.toLowerCase() === swatch.value ? ' active' : ''}`}
-            style={{ background: swatch.value }}
-            title={`글자 색: ${swatch.label}`}
-            aria-label={`글자 색 ${swatch.label}`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => patchSelectedText({ color: swatch.value })}
-          />
-        ))}
+      <div className="color-swatches" role="group" aria-label={t('textFmt.color')}>
+        {TEXT_COLORS.map((swatch) => {
+          const colorLabel = t(swatch.labelKey)
+          return (
+            <button
+              key={swatch.value}
+              type="button"
+              className={`color-dot${overlay.color.toLowerCase() === swatch.value ? ' active' : ''}`}
+              style={{ background: swatch.value }}
+              title={t('textFmt.colorTitle', { color: colorLabel })}
+              aria-label={t('textFmt.colorAria', { color: colorLabel })}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => patchSelectedText({ color: swatch.value })}
+            />
+          )
+        })}
         <input
           type="color"
           className="color-picker"
-          aria-label="직접 색상 선택"
-          title="다른 글자 색 선택"
+          aria-label={t('textFmt.customColorAria')}
+          title={t('textFmt.customColorTitle')}
           value={/^#[0-9a-f]{6}$/i.test(overlay.color) ? overlay.color : '#111827'}
           onChange={(event) => patchSelectedText({ color: event.target.value })}
         />
@@ -148,40 +153,43 @@ export function OverlayTextToolbar({
       <button
         type="button"
         className={overlay.fillBg ? 'active' : ''}
-        title="글상자 배경 흰색 채우기"
+        title={t('textFmt.fillBgTitle')}
         aria-pressed={overlay.fillBg}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => patchSelectedText({ fillBg: !overlay.fillBg })}
       >
-        배경
+        {t('textFmt.fillBg')}
       </button>
       <span className="overlay-tb-sep" aria-hidden="true" />
-      <div className="align-group" role="group" aria-label="정렬">
-        {ALIGN_OPTIONS.map(({ value, label, Icon }) => (
-          <button
-            key={value}
-            type="button"
-            className={`align-btn${align === value ? ' active' : ''}`}
-            title={label}
-            aria-label={label}
-            aria-pressed={align === value}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => patchSelectedText({ align: value })}
-          >
-            <Icon />
-          </button>
-        ))}
+      <div className="align-group" role="group" aria-label={t('textFmt.align')}>
+        {ALIGN_OPTIONS.map(({ value, labelKey, Icon }) => {
+          const label = t(labelKey)
+          return (
+            <button
+              key={value}
+              type="button"
+              className={`align-btn${align === value ? ' active' : ''}`}
+              title={label}
+              aria-label={label}
+              aria-pressed={align === value}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => patchSelectedText({ align: value })}
+            >
+              <Icon />
+            </button>
+          )
+        })}
       </div>
       <span className="overlay-tb-sep" aria-hidden="true" />
       <button
         type="button"
         className="danger"
-        title="텍스트 상자 삭제"
-        aria-label="텍스트 상자 삭제"
+        title={t('textFmt.deleteBox')}
+        aria-label={t('textFmt.deleteBox')}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => useStore.getState().removeOverlay(page.id, overlay.id)}
       >
-        삭제
+        {t('common.delete')}
       </button>
     </div>
   )

@@ -16,7 +16,18 @@ import type {
 } from './types'
 import { matchFont } from './lib/fontMatch'
 import { matchedStyles, wordRuns } from './lib/textMatch'
-import { fileLabel, filesToPageGroups, isPdfFile, savedPdfPathOf, streamPdfPages, type PageGroup } from './lib/files'
+import {
+  fileLabel,
+  filesToPageGroups,
+  isPdfFile,
+  openedToFiles,
+  savedPdfPathOf,
+  sourcePathOf,
+  streamPdfPages,
+  type PageGroup
+} from './lib/files'
+import { t } from './lib/i18n'
+import { recordRecentFile, removeRecentFile } from './lib/recentFiles'
 import { recognizePage, setOcrProgressHandler } from './lib/ocr'
 import { cropImageUrl, rotateBox, rotateImageUrl, type RotateDirection } from './lib/images'
 import { forgetPdfPage, registerRotatedPage } from './lib/pdfSource'
@@ -56,9 +67,12 @@ interface AppState {
   pages: PageItem[]
   selectedId: string | null
   selectedOverlayId: string | null
+  selectedOverlayIds: string[]
   tool: Tool
   status: string
   busy: boolean
+  canCancelBusy: boolean
+  cancelBusy: () => void
   pendingSignature: string | null
   toast: string | null
   zoom: number
@@ -66,16 +80,18 @@ interface AppState {
   zoomOut: () => void
   resetZoom: () => void
   addFiles: (files: File[], opts?: { merge?: boolean; targetDocId?: string }) => Promise<void>
+  openRecentFile: (filePath: string) => Promise<void>
   selectDocument: (id: string) => void
   closeDocument: (id: string) => void
   selectPage: (id: string) => void
   selectAdjacentPage: (direction: -1 | 1) => void
-  selectOverlay: (id: string | null) => void
+  selectOverlay: (id: string | null, opts?: { toggle?: boolean }) => void
   setTool: (tool: Tool) => void
   setPendingSignature: (dataUrl: string | null) => void
   reorder: (ids: string[]) => void
   deletePage: (id: string) => void
   deletePages: (ids: string[]) => void
+  duplicatePage: (id: string) => void
   rotatePage: (id: string, direction: RotateDirection) => Promise<void>
   rotatePages: (ids: string[], direction: RotateDirection) => Promise<void>
   cropPage: (id: string, box: { x: number; y: number; width: number; height: number }) => Promise<void>
@@ -107,6 +123,11 @@ interface AppState {
   addOverlays: (pageId: string, overlays: Overlay[]) => void
   updateOverlay: (pageId: string, overlay: Overlay, historyKind?: string) => void
   removeOverlay: (pageId: string, overlayId: string) => void
+  removeOverlays: (pageId: string, ids: string[]) => void
+  moveOverlaysBy: (pageId: string, ids: string[], dx: number, dy: number, historyKind?: string) => void
+  duplicateOverlay: (pageId: string, overlayId: string) => void
+  bringOverlayToFront: (pageId: string, overlayId: string) => void
+  sendOverlayToBack: (pageId: string, overlayId: string) => void
   /** Drops an untouched helper overlay without recording an undo step. */
   discardOverlay: (pageId: string, overlayId: string) => void
   /** One undo step for a whole 수정하기 edit: adds the overlays and drops the covered OCR words. */
@@ -151,10 +172,12 @@ interface AppState {
 }
 
 interface HistorySnapshot {
+  kind: string
   pages: PageItem[]
   pageNumbers?: PageNumberConfig
   selectedId: string | null
   selectedOverlayId: string | null
+  selectedOverlayIds?: string[]
 }
 
 const HISTORY_LIMIT = 40
@@ -162,6 +185,34 @@ const historyByDoc = new Map<string, HistorySnapshot[]>()
 const redoByDoc = new Map<string, HistorySnapshot[]>()
 const historyKindByDoc = new Map<string, string | null>()
 const redactDirty = new WeakMap<object, boolean>()
+let activeOpenAbort: AbortController | null = null
+
+function historyActionLabel(kind: string | undefined): string | null {
+  if (!kind) return null
+  if (kind === 'add-overlay' || kind === 'duplicate-overlay') return t('history.addOverlay')
+  if (kind === 'remove-overlay') return t('history.removeOverlay')
+  if (kind === 'reorder-overlay') return t('history.reorderOverlay')
+  if (kind === 'redact-edit' || kind === 'replace-all') return t('history.replaceText')
+  if (kind === 'mask-pii') return t('history.maskPii')
+  if (kind === 'watermark') return t('history.watermark')
+  if (kind === 'page-numbers') return t('history.pageNumbers')
+  if (kind === 'reorder') return t('history.reorderPages')
+  if (kind === 'delete-page' || kind === 'delete-pages') return t('history.deletePage')
+  if (kind === 'duplicate-page') return t('history.duplicatePage')
+  if (kind.startsWith('rotate')) return t('history.rotatePage')
+  if (kind.startsWith('crop')) return t('history.cropPage')
+  if (kind.startsWith('replace-image')) return t('history.scanEnhance')
+  if (
+    kind.startsWith('overlay:') ||
+    kind.startsWith('nudge:') ||
+    kind.startsWith('move:') ||
+    kind.startsWith('drag:') ||
+    kind.startsWith('color:')
+  ) {
+    return t('history.editOverlay')
+  }
+  return null
+}
 
 async function saveActiveDocument(
   get: () => AppState,
@@ -249,7 +300,9 @@ function withSavedSelection(state: AppState): OpenDocument[] {
   )
 }
 
-function restoreSelection(doc: OpenDocument): Pick<AppState, 'selectedId' | 'selectedOverlayId'> {
+function restoreSelection(
+  doc: OpenDocument
+): Pick<AppState, 'selectedId' | 'selectedOverlayId' | 'selectedOverlayIds'> {
   const selectedId =
     doc.selectedId && doc.pages.some((page) => page.id === doc.selectedId)
       ? doc.selectedId
@@ -260,7 +313,7 @@ function restoreSelection(doc: OpenDocument): Pick<AppState, 'selectedId' | 'sel
     doc.pages.some((page) => page.overlays.some((overlay) => overlay.id === doc.selectedOverlayId))
       ? doc.selectedOverlayId
       : null
-  return { selectedId, selectedOverlayId }
+  return { selectedId, selectedOverlayId, selectedOverlayIds: selectedOverlayId ? [selectedOverlayId] : [] }
 }
 
 function mapPage(documents: OpenDocument[], pageId: string, map: (page: PageItem) => PageItem): OpenDocument[] {
@@ -355,10 +408,12 @@ function pushHistory(kind: string, coalesce = false): HistorySnapshot | null {
   const stack = historyByDoc.get(docId) ?? []
   if (coalesce && historyKindByDoc.get(docId) === kind && stack.length > 0) return stack[stack.length - 1]
   const snapshot: HistorySnapshot = {
+    kind,
     pages: clonePages(doc.pages),
     pageNumbers: doc.pageNumbers ? { ...doc.pageNumbers } : undefined,
     selectedId: state.selectedId,
-    selectedOverlayId: state.selectedOverlayId
+    selectedOverlayId: state.selectedOverlayId,
+    selectedOverlayIds: [...state.selectedOverlayIds]
   }
   stack.push(snapshot)
   historyKindByDoc.set(docId, kind)
@@ -454,9 +509,16 @@ export const useStore = create<AppState>((set, get) => {
     pages: [],
     selectedId: null,
     selectedOverlayId: null,
+    selectedOverlayIds: [],
     tool: 'select',
     status: '',
     busy: false,
+    canCancelBusy: false,
+    cancelBusy: () => {
+      if (!activeOpenAbort) return
+      activeOpenAbort.abort()
+      set({ status: t('busy.cancelling'), canCancelBusy: false })
+    },
     pendingSignature: null,
     toast: null,
     zoom: 1,
@@ -496,18 +558,25 @@ export const useStore = create<AppState>((set, get) => {
       // and append the remaining pages in the background.
       if (files.length === 1 && !opts?.targetDocId && !opts?.merge && isPdfFile(files[0])) {
         const file = files[0]
-        set({ busy: true, status: `${file.name} PDF를 읽는 중` })
         const abort = new AbortController()
+        activeOpenAbort = abort
+        set({ busy: true, canCancelBusy: true, status: `${file.name} PDF를 읽는 중` })
         let docId: string | null = null
         let streamedOutline: PdfOutlineItem[] | undefined
         try {
           const result = await streamPdfPages(
             file,
             (message) => {
-              if (!docId) set({ status: message })
+              if (!docId && !abort.signal.aborted) set({ status: message })
             },
             (page) => {
+              if (abort.signal.aborted) {
+                revokeUnused([page])
+                return
+              }
               if (!docId) {
+                const srcPath = sourcePathOf(file)
+                if (srcPath) recordRecentFile(srcPath, fileLabel(file.name))
                 const doc: OpenDocument = {
                   id: crypto.randomUUID(),
                   name: fileLabel(file.name),
@@ -518,14 +587,17 @@ export const useStore = create<AppState>((set, get) => {
                   ...(streamedOutline ? { outline: streamedOutline } : {})
                 }
                 docId = doc.id
+                if (activeOpenAbort === abort) activeOpenAbort = null
                 apply({
                   documents: [...withSavedSelection(get()), doc],
                   activeDocId: doc.id,
                   selectedId: page.id,
                   selectedOverlayId: null,
+                  selectedOverlayIds: [],
                   canUndo: false,
                   canRedo: false,
                   busy: false,
+                  canCancelBusy: false,
                   status: ''
                 })
                 applySearch()
@@ -559,6 +631,10 @@ export const useStore = create<AppState>((set, get) => {
               }))
             }
           )
+          if (abort.signal.aborted) {
+            if (!docId) set({ toast: t('busy.cancelled') })
+            return
+          }
           if (result.outline?.length && docId) {
             const targetId = docId
             apply((state) => ({
@@ -571,20 +647,29 @@ export const useStore = create<AppState>((set, get) => {
             set({ toast: `${file.name} 비밀번호 입력을 취소했습니다.` })
           }
         } catch (error) {
-          const message = error instanceof Error ? error.message : '파일을 열지 못했습니다.'
-          set({ toast: message.includes('PDF') ? message : `파일을 열지 못했습니다. ${message}` })
+          if (abort.signal.aborted) {
+            if (!docId) set({ toast: t('busy.cancelled') })
+          } else {
+            const message = error instanceof Error ? error.message : '파일을 열지 못했습니다.'
+            set({ toast: message.includes('PDF') ? message : `파일을 열지 못했습니다. ${message}` })
+          }
         } finally {
-          if (!docId) set({ busy: false, status: '' })
+          if (activeOpenAbort === abort) activeOpenAbort = null
+          if (!docId) set({ busy: false, canCancelBusy: false, status: '' })
+          else if (get().canCancelBusy) set({ canCancelBusy: false })
           void pumpBackgroundOcr()
         }
         return
       }
 
-      set({ busy: true, status: '서류를 불러오는 중' })
+      const abort = new AbortController()
+      activeOpenAbort = abort
+      set({ busy: true, canCancelBusy: true, status: '서류를 불러오는 중' })
       // A new tab shows each PDF's pages as they are read. Editing still waits for `busy` to clear, so
       // no history is taken against a half-read document.
       const previews = new Map<File, string>()
       const showPartial = (file: File, group: PageGroup): void => {
+        if (abort.signal.aborted) return
         const id = previews.get(file)
         if (id) {
           apply((state) => ({
@@ -610,6 +695,7 @@ export const useStore = create<AppState>((set, get) => {
           activeDocId: doc.id,
           selectedId: doc.selectedId,
           selectedOverlayId: null,
+          selectedOverlayIds: [],
           canUndo: false
         })
       }
@@ -626,7 +712,9 @@ export const useStore = create<AppState>((set, get) => {
           ...(activeGone
             ? {
                 activeDocId: next?.id ?? null,
-                ...(next ? restoreSelection(next) : { selectedId: null, selectedOverlayId: null }),
+                ...(next
+                  ? restoreSelection(next)
+                  : { selectedId: null, selectedOverlayId: null, selectedOverlayIds: [] }),
                 canUndo: canUndoDoc(next?.id ?? null)
               }
             : {})
@@ -637,9 +725,18 @@ export const useStore = create<AppState>((set, get) => {
       try {
         const { groups, skippedPassword } = await filesToPageGroups(
           files,
-          (message) => set({ status: message }),
-          opts?.targetDocId || opts?.merge ? undefined : showPartial
+          (message) => {
+            if (!abort.signal.aborted) set({ status: message })
+          },
+          opts?.targetDocId || opts?.merge ? undefined : showPartial,
+          abort.signal
         )
+        if (abort.signal.aborted) {
+          dropPreviews()
+          revokeUnused(groups.flatMap((group) => group.pages))
+          set({ toast: t('busy.cancelled') })
+          return
+        }
         if (groups.length === 0) {
           set({
             toast: skippedPassword.length
@@ -649,6 +746,10 @@ export const useStore = create<AppState>((set, get) => {
               : '지원하는 파일(JPG, PNG, PDF, Word)만 열 수 있습니다.'
           })
           return
+        }
+        for (const group of groups) {
+          const srcPath = group.file ? sourcePathOf(group.file) : group.savedPath
+          if (srcPath) recordRecentFile(srcPath, group.name)
         }
         const skippedToast = skippedPassword.length
           ? '일부 파일은 비밀번호 입력을 취소하여 건너뛰었습니다.'
@@ -676,6 +777,7 @@ export const useStore = create<AppState>((set, get) => {
             activeDocId: target.id,
             selectedId: incoming[0]?.id ?? get().selectedId,
             selectedOverlayId: null,
+            selectedOverlayIds: [],
             toast: skippedToast ?? get().toast
           })
         } else if (opts?.merge && groups.length > 1) {
@@ -691,6 +793,7 @@ export const useStore = create<AppState>((set, get) => {
             activeDocId: doc.id,
             selectedId: doc.selectedId,
             selectedOverlayId: null,
+            selectedOverlayIds: [],
             canUndo: false,
             toast: skippedToast ?? get().toast
           })
@@ -712,6 +815,7 @@ export const useStore = create<AppState>((set, get) => {
             activeDocId: last.id,
             selectedId: last.selectedId,
             selectedOverlayId: null,
+            selectedOverlayIds: [],
             canUndo: false,
             toast: skippedToast ?? get().toast
           })
@@ -719,12 +823,33 @@ export const useStore = create<AppState>((set, get) => {
         applySearch()
       } catch (error) {
         dropPreviews()
-        const message = error instanceof Error ? error.message : '파일을 열지 못했습니다.'
-        const keepMessage = message.includes('PDF') || message.includes('Word') || message.includes('.doc')
-        set({ toast: keepMessage ? message : `파일을 열지 못했습니다. ${message}` })
+        if (abort.signal.aborted) {
+          set({ toast: t('busy.cancelled') })
+        } else {
+          const message = error instanceof Error ? error.message : '파일을 열지 못했습니다.'
+          const keepMessage = message.includes('PDF') || message.includes('Word') || message.includes('.doc')
+          set({ toast: keepMessage ? message : `파일을 열지 못했습니다. ${message}` })
+        }
       } finally {
-        set({ busy: false, status: '' })
+        if (activeOpenAbort === abort) activeOpenAbort = null
+        set({ busy: false, canCancelBusy: false, status: '' })
         void pumpBackgroundOcr()
+      }
+    },
+
+    openRecentFile: async (filePath) => {
+      if (!filePath || get().busy) return
+      try {
+        const res = await window.api?.openRecentFile?.(filePath)
+        if (!res?.ok || !res.file) {
+          removeRecentFile(filePath)
+          set({ toast: t(res?.missing ? 'recent.missing' : 'recent.openFailed') })
+          return
+        }
+        const files = openedToFiles([res.file])
+        await get().addFiles(files)
+      } catch {
+        set({ toast: t('recent.openFailed') })
       }
     },
 
@@ -759,6 +884,7 @@ export const useStore = create<AppState>((set, get) => {
           activeDocId: null,
           selectedId: null,
           selectedOverlayId: null,
+          selectedOverlayIds: [],
           canUndo: false,
           canRedo: false,
           searchOpen: false,
@@ -784,7 +910,7 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     selectPage: (id) => {
-      set({ selectedId: id, selectedOverlayId: null })
+      set({ selectedId: id, selectedOverlayId: null, selectedOverlayIds: [] })
       void pumpBackgroundOcr()
     },
     selectAdjacentPage: (direction) => {
@@ -795,10 +921,22 @@ export const useStore = create<AppState>((set, get) => {
       const next = Math.min(pages.length - 1, Math.max(0, current + direction))
       const page = pages[next]
       if (!page || page.id === selectedId) return
-      set({ selectedId: page.id, selectedOverlayId: null })
+      set({ selectedId: page.id, selectedOverlayId: null, selectedOverlayIds: [] })
       void pumpBackgroundOcr()
     },
-    selectOverlay: (id) => set({ selectedOverlayId: id }),
+    selectOverlay: (id, opts) => {
+      if (id === null) {
+        set({ selectedOverlayId: null, selectedOverlayIds: [] })
+        return
+      }
+      if (opts?.toggle) {
+        const prev = get().selectedOverlayIds
+        const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+        set({ selectedOverlayIds: next, selectedOverlayId: next[next.length - 1] ?? null })
+        return
+      }
+      set({ selectedOverlayIds: [id], selectedOverlayId: id })
+    },
     setTool: (tool) => set({ tool, pendingSignature: tool === 'sign' ? get().pendingSignature : null }),
     setPendingSignature: (dataUrl) => set({ pendingSignature: dataUrl, tool: dataUrl ? 'sign' : get().tool }),
     setToast: (message) => set({ toast: message }),
@@ -830,7 +968,33 @@ export const useStore = create<AppState>((set, get) => {
       apply({
         documents: replaceActivePages(get(), pages),
         selectedId,
-        selectedOverlayId: null
+        selectedOverlayId: null,
+        selectedOverlayIds: []
+      })
+      applySearch()
+    },
+
+    duplicatePage: (id) => {
+      const state = get()
+      const doc = state.documents.find((item) => item.id === state.activeDocId)
+      if (!doc) return
+      const index = doc.pages.findIndex((page) => page.id === id)
+      if (index < 0) return
+      const target = doc.pages[index]
+      pushHistory('duplicate-page')
+      const clone: PageItem = {
+        ...target,
+        id: crypto.randomUUID(),
+        overlays: target.overlays.map((overlay) => ({ ...overlay, id: crypto.randomUUID() })),
+        watermark: target.watermark ? { ...target.watermark } : undefined,
+        ocrWords: target.ocrWords?.map((word) => ({ ...word }))
+      }
+      const nextPages = [...doc.pages.slice(0, index + 1), clone, ...doc.pages.slice(index + 1)]
+      apply({
+        documents: replaceActivePages(get(), nextPages),
+        selectedId: clone.id,
+        selectedOverlayId: null,
+        selectedOverlayIds: []
       })
       applySearch()
     },
@@ -886,6 +1050,7 @@ export const useStore = create<AppState>((set, get) => {
         documents: replaceActivePages(get(), kept),
         selectedId,
         selectedOverlayId: null,
+        selectedOverlayIds: [],
         toast: `${doc.pages.length - kept.length}장을 삭제했습니다.`
       })
       applySearch()
@@ -1266,7 +1431,8 @@ export const useStore = create<AppState>((set, get) => {
             overlays: [...nextPage.overlays, ...overlays]
           }
         }),
-        selectedOverlayId: last.id
+        selectedOverlayId: last.id,
+        selectedOverlayIds: [last.id]
       }))
       applySearch()
     },
@@ -1275,12 +1441,16 @@ export const useStore = create<AppState>((set, get) => {
       const wasDirty = Boolean(get().documents.find((doc) => doc.id === get().activeDocId)?.dirty)
       const token = pushHistory('redact-edit')
       if (token) redactDirty.set(token, wasDirty)
-      apply((state) => ({
-        documents: mapPage(state.documents, pageId, (page) =>
-          withoutWords({ ...page, overlays: [...page.overlays, ...overlays] }, words)
-        ),
-        selectedOverlayId: selectId ?? state.selectedOverlayId
-      }))
+      apply((state) => {
+        const nextSel = selectId ?? state.selectedOverlayId
+        return {
+          documents: mapPage(state.documents, pageId, (page) =>
+            withoutWords({ ...page, overlays: [...page.overlays, ...overlays] }, words)
+          ),
+          selectedOverlayId: nextSel,
+          selectedOverlayIds: nextSel ? [nextSel] : []
+        }
+      })
       applySearch()
       return token
     },
@@ -1296,10 +1466,11 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     revertRedactEdit: (token) => {
-      const { activeDocId } = get()
+      const { activeDocId, toast: prevToast } = get()
       const stack = activeDocId ? historyByDoc.get(activeDocId) : undefined
       if (!stack?.includes(token as HistorySnapshot)) return
       while (stack.includes(token as HistorySnapshot)) get().undo()
+      set({ toast: prevToast })
       if (redactDirty.get(token) === false) {
         apply((state) => ({
           documents: state.documents.map((doc) => (doc.id === activeDocId ? { ...doc, dirty: false } : doc))
@@ -1321,19 +1492,24 @@ export const useStore = create<AppState>((set, get) => {
         pendingSignature: null,
         selectedId: hit.pageId,
         selectedOverlayId: null,
+        selectedOverlayIds: [],
         redactRequest: { pageId: hit.pageId, words: hit.words, nonce: Date.now() }
       })
     },
     clearRedactRequest: () => set({ redactRequest: null }),
 
     discardOverlay: (pageId, overlayId) => {
-      apply((state) => ({
-        documents: mapPage(state.documents, pageId, (page) => ({
-          ...page,
-          overlays: page.overlays.filter((item) => item.id !== overlayId)
-        })),
-        selectedOverlayId: state.selectedOverlayId === overlayId ? null : state.selectedOverlayId
-      }))
+      apply((state) => {
+        const remaining = state.selectedOverlayIds.filter((item) => item !== overlayId)
+        return {
+          documents: mapPage(state.documents, pageId, (page) => ({
+            ...page,
+            overlays: page.overlays.filter((item) => item.id !== overlayId)
+          })),
+          selectedOverlayIds: remaining,
+          selectedOverlayId: remaining[remaining.length - 1] ?? null
+        }
+      })
     },
 
     updateOverlay: (pageId, overlay, historyKind) => {
@@ -1349,14 +1525,119 @@ export const useStore = create<AppState>((set, get) => {
 
     removeOverlay: (pageId, overlayId) => {
       pushHistory('remove-overlay')
+      apply((state) => {
+        const remaining = state.selectedOverlayIds.filter((item) => item !== overlayId)
+        return {
+          documents: mapPage(state.documents, pageId, (page) => ({
+            ...page,
+            overlays: page.overlays.filter((item) => item.id !== overlayId)
+          })),
+          selectedOverlayIds: remaining,
+          selectedOverlayId: remaining[remaining.length - 1] ?? null
+        }
+      })
+      applySearch()
+    },
+
+    removeOverlays: (pageId, ids) => {
+      const target = new Set(ids)
+      if (target.size === 0) return
+      const page = findPage(get().documents, pageId)
+      if (!page || !page.overlays.some((item) => target.has(item.id))) return
+      pushHistory('remove-overlay')
       apply((state) => ({
-        documents: mapPage(state.documents, pageId, (page) => ({
-          ...page,
-          overlays: page.overlays.filter((item) => item.id !== overlayId)
+        documents: mapPage(state.documents, pageId, (item) => ({
+          ...item,
+          overlays: item.overlays.filter((overlay) => !target.has(overlay.id))
         })),
-        selectedOverlayId: state.selectedOverlayId === overlayId ? null : state.selectedOverlayId
+        selectedOverlayId: null,
+        selectedOverlayIds: []
       }))
       applySearch()
+    },
+
+    moveOverlaysBy: (pageId, ids, dx, dy, historyKind) => {
+      if (ids.length === 0 || (dx === 0 && dy === 0)) return
+      const page = findPage(get().documents, pageId)
+      if (!page) return
+      const target = new Set(ids)
+      let changed = false
+      const nextOverlays = page.overlays.map((overlay) => {
+        if (!target.has(overlay.id)) return overlay
+        const nx = Math.max(0, Math.min(overlay.x + dx, Math.max(0, page.width - overlay.width)))
+        const ny = Math.max(0, Math.min(overlay.y + dy, Math.max(0, page.height - overlay.height)))
+        if (nx !== overlay.x || ny !== overlay.y) {
+          changed = true
+          return { ...overlay, x: nx, y: ny }
+        }
+        return overlay
+      })
+      if (!changed) return
+      pushHistory(historyKind ?? `move:${[...target].sort().join(',')}`, true)
+      apply((state) => ({
+        documents: mapPage(state.documents, pageId, (item) => ({
+          ...item,
+          overlays: nextOverlays
+        }))
+      }))
+      applySearch()
+    },
+
+    duplicateOverlay: (pageId, overlayId) => {
+      const page = findPage(get().documents, pageId)
+      const overlay = page?.overlays.find((item) => item.id === overlayId)
+      if (!page || !overlay) return
+      pushHistory('duplicate-overlay')
+      const x = Math.max(0, Math.min(overlay.x + 16, Math.max(0, page.width - overlay.width)))
+      const y = Math.max(0, Math.min(overlay.y + 16, Math.max(0, page.height - overlay.height)))
+      const clone: Overlay = { ...overlay, id: crypto.randomUUID(), x, y }
+      apply((state) => ({
+        documents: mapPage(state.documents, pageId, (item) => ({
+          ...item,
+          overlays: [...item.overlays, clone]
+        })),
+        selectedOverlayId: clone.id,
+        selectedOverlayIds: [clone.id]
+      }))
+      applySearch()
+    },
+
+    bringOverlayToFront: (pageId, overlayId) => {
+      const page = findPage(get().documents, pageId)
+      if (!page) return
+      const idx = page.overlays.findIndex((item) => item.id === overlayId)
+      if (idx < 0 || idx === page.overlays.length - 1) return
+      pushHistory('reorder-overlay')
+      apply((state) => ({
+        documents: mapPage(state.documents, pageId, (item) => {
+          const i = item.overlays.findIndex((ov) => ov.id === overlayId)
+          if (i < 0 || i === item.overlays.length - 1) return item
+          const picked = item.overlays[i]
+          return {
+            ...item,
+            overlays: [...item.overlays.slice(0, i), ...item.overlays.slice(i + 1), picked]
+          }
+        })
+      }))
+    },
+
+    sendOverlayToBack: (pageId, overlayId) => {
+      const page = findPage(get().documents, pageId)
+      if (!page) return
+      const idx = page.overlays.findIndex((item) => item.id === overlayId)
+      if (idx <= 0) return
+      pushHistory('reorder-overlay')
+      apply((state) => ({
+        documents: mapPage(state.documents, pageId, (item) => {
+          const i = item.overlays.findIndex((ov) => ov.id === overlayId)
+          if (i <= 0) return item
+          const picked = item.overlays[i]
+          return {
+            ...item,
+            overlays: [picked, ...item.overlays.slice(0, i), ...item.overlays.slice(i + 1)]
+          }
+        })
+      }))
     },
 
     ensureOcr: async (pageId) => {
@@ -1626,7 +1907,7 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     undo: () => {
-      const { activeDocId, documents, selectedId, selectedOverlayId } = get()
+      const { activeDocId, documents, selectedId, selectedOverlayId, selectedOverlayIds } = get()
       if (!activeDocId) {
         set({ canUndo: false, canRedo: false })
         return
@@ -1643,14 +1924,19 @@ export const useStore = create<AppState>((set, get) => {
       if (currentDoc) {
         const redoStack = redoByDoc.get(activeDocId) ?? []
         redoStack.push({
+          kind: snapshot.kind,
           pages: clonePages(previous),
           pageNumbers: currentDoc.pageNumbers ? { ...currentDoc.pageNumbers } : undefined,
           selectedId,
-          selectedOverlayId
+          selectedOverlayId,
+          selectedOverlayIds: [...selectedOverlayIds]
         })
         if (redoStack.length > HISTORY_LIMIT) redoStack.shift()
         redoByDoc.set(activeDocId, redoStack)
       }
+      const restoredOverlayIds =
+        snapshot.selectedOverlayIds ?? (snapshot.selectedOverlayId ? [snapshot.selectedOverlayId] : [])
+      const action = historyActionLabel(snapshot.kind)
       apply({
         documents: documents.map((doc) =>
           doc.id === activeDocId
@@ -1665,8 +1951,10 @@ export const useStore = create<AppState>((set, get) => {
         ),
         selectedId: snapshot.selectedId,
         selectedOverlayId: snapshot.selectedOverlayId,
+        selectedOverlayIds: restoredOverlayIds,
         canUndo: (stack?.length ?? 0) > 0,
-        canRedo: canRedoDoc(activeDocId)
+        canRedo: canRedoDoc(activeDocId),
+        toast: action ? t('history.undone', { action }) : t('history.undoneGeneric')
       })
       revokeUnused(previous)
       applySearch()
@@ -1674,7 +1962,7 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     redo: () => {
-      const { activeDocId, documents, selectedId, selectedOverlayId } = get()
+      const { activeDocId, documents, selectedId, selectedOverlayId, selectedOverlayIds } = get()
       if (!activeDocId) {
         set({ canRedo: false })
         return
@@ -1691,14 +1979,19 @@ export const useStore = create<AppState>((set, get) => {
       if (currentDoc) {
         const undoStack = historyByDoc.get(activeDocId) ?? []
         undoStack.push({
+          kind: snapshot.kind,
           pages: clonePages(previous),
           pageNumbers: currentDoc.pageNumbers ? { ...currentDoc.pageNumbers } : undefined,
           selectedId,
-          selectedOverlayId
+          selectedOverlayId,
+          selectedOverlayIds: [...selectedOverlayIds]
         })
         if (undoStack.length > HISTORY_LIMIT) undoStack.shift()
         historyByDoc.set(activeDocId, undoStack)
       }
+      const restoredOverlayIds =
+        snapshot.selectedOverlayIds ?? (snapshot.selectedOverlayId ? [snapshot.selectedOverlayId] : [])
+      const action = historyActionLabel(snapshot.kind)
       apply({
         documents: documents.map((doc) =>
           doc.id === activeDocId
@@ -1714,8 +2007,10 @@ export const useStore = create<AppState>((set, get) => {
         ),
         selectedId: snapshot.selectedId,
         selectedOverlayId: snapshot.selectedOverlayId,
+        selectedOverlayIds: restoredOverlayIds,
         canUndo: canUndoDoc(activeDocId),
-        canRedo: (redoStack?.length ?? 0) > 0
+        canRedo: (redoStack?.length ?? 0) > 0,
+        toast: action ? t('history.redone', { action }) : t('history.redoneGeneric')
       })
       revokeUnused(previous)
       applySearch()

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useT } from '../lib/i18n'
 import {
   deleteSavedStamp,
   loadSavedStamps,
@@ -15,18 +16,19 @@ interface SignatureModalProps {
 }
 
 const PEN_WIDTHS = [
-  { value: 1.8, label: '가늘게' },
-  { value: 2.6, label: '보통' },
-  { value: 4.0, label: '굵게' }
+  { value: 1.8, labelKey: 'sig.penThin' },
+  { value: 2.6, labelKey: 'sig.penMedium' },
+  { value: 4.0, labelKey: 'sig.penThick' }
 ] as const
 
 const PEN_COLORS = [
-  { value: '#111827', label: '검정' },
-  { value: '#1d4ed8', label: '파랑' },
-  { value: '#dc2626', label: '빨강' }
+  { value: '#111827', labelKey: 'color.black' },
+  { value: '#1d4ed8', labelKey: 'color.blue' },
+  { value: '#dc2626', labelKey: 'color.red' }
 ] as const
 
 export function SignatureModal({ onClose }: SignatureModalProps) {
+  const t = useT()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drawing = useRef(false)
   const loadedImageRef = useRef<HTMLImageElement | null>(null)
@@ -188,16 +190,20 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
     setSaving(true)
     try {
       const dataUrl = await shrinkStampDataUrl(rawDataUrl, 600)
-      const result = saveStamp(dataUrl, label)
+      const fallbackLabel =
+        label.trim() ||
+        t('sig.defaultName', { n: stamps.filter((item) => item.dataUrl !== dataUrl).length + 1 })
+      const result = saveStamp(dataUrl, fallbackLabel)
       setStamps(result.stamps)
       if (result.saved) {
         setVaultError(null)
         setLabel('')
-        useStore.getState().setToast('서명·도장을 보관함에 저장했습니다.')
+        useStore.getState().setToast(t('sig.savedToast'))
       } else {
         const message =
-          result.reason ??
-          '서명 보관함 용량이 가득 찼습니다. 사용하지 않는 서명을 삭제한 뒤 다시 저장해 주세요.'
+          result.reason && !result.reason.includes('용량')
+            ? t('sig.vaultSaveFailed')
+            : t('sig.vaultFull')
         setVaultError(message)
         useStore.getState().setToast(message)
       }
@@ -244,12 +250,12 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-head">
-          <h2 id="signature-title">서명 · 도장 넣기</h2>
+          <h2 id="signature-title">{t('sig.title')}</h2>
           <button
             type="button"
             className="modal-close"
-            title="닫기"
-            aria-label="닫기"
+            title={t('common.close')}
+            aria-label={t('common.close')}
             onClick={onClose}
           >
             <IconClose size={16} />
@@ -257,7 +263,7 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
         </div>
         {stamps.length > 0 ? (
           <div className="stamp-vault">
-            <p className="stamp-vault-label">저장된 서명 · 도장 (클릭해 바로 붙이기)</p>
+            <p className="stamp-vault-label">{t('sig.vaultLabel')}</p>
             <div className="stamp-vault-list">
               {stamps.map((stamp) => (
                 <div key={stamp.id} className="stamp-chip">
@@ -268,8 +274,8 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
                   <button
                     type="button"
                     className="stamp-chip-del"
-                    title="보관함에서 삭제"
-                    aria-label={`${stamp.label} 삭제`}
+                    title={t('sig.deleteFromVault')}
+                    aria-label={t('sig.deleteItemAria', { name: stamp.label })}
                     onClick={() => {
                       setStamps(deleteSavedStamp(stamp.id))
                       setVaultError(null)
@@ -282,8 +288,8 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
             </div>
           </div>
         ) : null}
-        <div className="sig-pen-bar" role="toolbar" aria-label="펜 설정">
-          <div className="sig-pen-group" role="group" aria-label="펜 굵기">
+        <div className="sig-pen-bar" role="toolbar" aria-label={t('sig.penSettings')}>
+          <div className="sig-pen-group" role="group" aria-label={t('sig.penWidth')}>
             <IconPen size={15} />
             {PEN_WIDTHS.map((item) => (
               <button
@@ -293,24 +299,27 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
                 aria-pressed={penWidth === item.value}
                 onClick={() => setPenWidth(item.value)}
               >
-                {item.label}
+                {t(item.labelKey)}
               </button>
             ))}
           </div>
-          <div className="sig-pen-colors" role="group" aria-label="펜 색상">
-            {PEN_COLORS.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className={`sig-color-btn${penColor === item.value ? ' active' : ''}`}
-                title={item.label}
-                aria-label={item.label}
-                aria-pressed={penColor === item.value}
-                onClick={() => setPenColor(item.value)}
-              >
-                <span className="sig-color-swatch" style={{ backgroundColor: item.value }} />
-              </button>
-            ))}
+          <div className="sig-pen-colors" role="group" aria-label={t('sig.penColor')}>
+            {PEN_COLORS.map((item) => {
+              const colorLabel = t(item.labelKey)
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  className={`sig-color-btn${penColor === item.value ? ' active' : ''}`}
+                  title={colorLabel}
+                  aria-label={colorLabel}
+                  aria-pressed={penColor === item.value}
+                  onClick={() => setPenColor(item.value)}
+                >
+                  <span className="sig-color-swatch" style={{ backgroundColor: item.value }} />
+                </button>
+              )
+            })}
           </div>
         </div>
         <canvas
@@ -328,18 +337,18 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
               onChange={(event) => toggleTransparent(event.target.checked)}
               disabled={!hasLoadedImage}
             />
-            도장·서명 이미지의 흰 배경 투명하게
+            {t('sig.transparentBg')}
           </label>
           <div className="signature-save-row">
             <input
               type="text"
               className="signature-name-input"
-              placeholder="이름 (예: 회사직인)"
+              placeholder={t('sig.namePlaceholder')}
               value={label}
               onChange={(event) => setLabel(event.target.value)}
             />
             <button type="button" onClick={() => void saveToVault()} disabled={saving || !hasInk}>
-              보관함에 저장
+              {t('sig.saveToVault')}
             </button>
           </div>
           {vaultError ? (
@@ -350,17 +359,17 @@ export function SignatureModal({ onClose }: SignatureModalProps) {
         </div>
         <div className="modal-actions">
           <label className="sign-file">
-            이미지 열기
+            {t('sig.openImage')}
             <input type="file" accept="image/png,image/jpeg" onChange={loadImage} />
           </label>
           <button type="button" onClick={clear}>
-            지우기
+            {t('sig.clear')}
           </button>
           <button type="button" onClick={onClose}>
-            취소
+            {t('common.cancel')}
           </button>
           <button type="button" className="primary" onClick={confirm} disabled={!hasInk}>
-            페이지에 붙이기
+            {t('sig.place')}
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { renderPrintPreviewUrl, type PrintOrientation } from '../lib/export'
+import { useT } from '../lib/i18n'
 import { parsePageRange } from '../lib/printRange'
 import { useStore } from '../store'
 import { IconClose } from './icons'
@@ -16,6 +17,7 @@ interface PrintPreviewModalProps {
 }
 
 export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalProps) {
+  const t = useT()
   const pages = useStore((s) => s.pages)
   const selectedId = useStore((s) => s.selectedId)
   const pageNumbers = useStore((s) => s.documents.find((doc) => doc.id === s.activeDocId)?.pageNumbers)
@@ -95,7 +97,7 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
   }, [])
 
   const rangeState = useMemo<{ indices: number[]; error: string }>(() => {
-    if (pages.length === 0) return { indices: [], error: '인쇄할 페이지가 없습니다.' }
+    if (pages.length === 0) return { indices: [], error: t('print.noPages') }
     if (rangeMode === 'all') {
       return { indices: pages.map((_, idx) => idx), error: '' }
     }
@@ -109,11 +111,11 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
     if (!parsed) {
       return {
         indices: [],
-        error: `1–${pages.length} 사이의 페이지 번호를 입력하세요 (예: 1-3, 5)`
+        error: t('print.rangeError', { total: pages.length })
       }
     }
     return { indices: parsed.map((num) => num - 1), error: '' }
-  }, [pages, rangeMode, currentPageIndex, customRange])
+  }, [pages, rangeMode, currentPageIndex, customRange, t])
 
   useEffect(() => {
     let cancelled = false
@@ -157,10 +159,12 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
   const canPrint = !printing && sheetCount > 0 && !rangeState.error
   const subtitle =
     sheetCount === 0
-      ? '인쇄할 페이지 없음'
+      ? t('print.subtitleEmpty')
       : copies > 1
-        ? `총 ${sheetCount}장 · ${copies}부 (${sheetCount * copies}매)`
-        : `총 ${sheetCount}장`
+        ? t('print.subtitleCopies', { pages: sheetCount, copies, total: sheetCount * copies })
+        : sheetCount === 1
+          ? t('print.subtitleOnePage')
+          : t('print.subtitlePages', { pages: sheetCount })
 
   const updateCopies = (next: number): void => {
     const clamped = Math.max(1, Math.min(99, Math.round(next)))
@@ -208,10 +212,10 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
         aria-modal="true"
         aria-labelledby="print-preview-title"
       >
-        <div className="print-preview-stage" aria-label="인쇄 페이지 미리보기">
+        <div className="print-preview-stage" aria-label={t('print.previewStageAria')}>
           {sheetCount === 0 ? (
             <div className="print-preview-empty">
-              {rangeState.error || '인쇄할 페이지 범위를 입력하세요.'}
+              {rangeState.error || t('print.enterRange')}
             </div>
           ) : (
             <div className="print-preview-sheets">
@@ -235,12 +239,12 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
                       {url ? (
                         <img
                           src={url}
-                          alt={`${pageIndex + 1}페이지 미리보기`}
+                          alt={t('print.pagePreviewAlt', { n: pageIndex + 1 })}
                           className={color ? 'print-sheet-img' : 'print-sheet-img grayscale'}
                           draggable={false}
                         />
                       ) : (
-                        <span className="print-sheet-loading">미리보기 생성 중…</span>
+                        <span className="print-sheet-loading">{t('print.rendering')}</span>
                       )}
                     </div>
                     <div className="print-sheet-label">
@@ -256,14 +260,14 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
         <aside className="print-preview-sidebar">
           <div className="print-preview-head">
             <div className="print-preview-title-group">
-              <h2 id="print-preview-title">인쇄 미리보기</h2>
+              <h2 id="print-preview-title">{t('print.title')}</h2>
               <p className="print-preview-sub">{subtitle}</p>
             </div>
             <button
               type="button"
               className="print-preview-close"
-              title="닫기"
-              aria-label="닫기"
+              title={t('common.close')}
+              aria-label={t('common.close')}
               disabled={printing}
               onClick={onClose}
             >
@@ -274,7 +278,7 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
           <div className="print-preview-controls">
             <div className="print-field">
               <label className="print-label" htmlFor="print-printer">
-                프린터
+                {t('print.printer')}
               </label>
               <select
                 id="print-printer"
@@ -284,7 +288,7 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
                 onChange={(event) => setDeviceName(event.target.value)}
               >
                 {printers.length === 0 ? (
-                  <option value="">기본 프린터</option>
+                  <option value="">{t('print.defaultPrinter')}</option>
                 ) : (
                   printers.map((printer) => (
                     <option key={printer.name} value={printer.name}>
@@ -296,13 +300,13 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
             </div>
 
             <div className="print-field">
-              <span className="print-label">인쇄 범위</span>
-              <div className="print-seg" role="radiogroup" aria-label="인쇄 범위">
+              <span className="print-label">{t('print.range')}</span>
+              <div className="print-seg" role="radiogroup" aria-label={t('print.range')}>
                 {(
                   [
-                    ['all', '전체'],
-                    ['current', '현재 페이지'],
-                    ['custom', '직접 지정']
+                    ['all', t('print.rangeAll')],
+                    ['current', t('print.rangeCurrent')],
+                    ['custom', t('print.rangeCustom')]
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -330,8 +334,8 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
                     type="text"
                     className={`print-input${rangeState.error ? ' invalid' : ''}`}
                     value={customRange}
-                    placeholder="예: 1-3, 5"
-                    aria-label="인쇄 페이지 범위"
+                    placeholder={t('print.rangePlaceholder')}
+                    aria-label={t('print.rangeInputAria')}
                     disabled={printing}
                     onChange={(event) => setCustomRange(event.target.value)}
                   />
@@ -345,13 +349,13 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
             </div>
 
             <div className="print-field">
-              <span className="print-label">용지 방향</span>
-              <div className="print-seg" role="radiogroup" aria-label="용지 방향">
+              <span className="print-label">{t('print.orientation')}</span>
+              <div className="print-seg" role="radiogroup" aria-label={t('print.orientation')}>
                 {(
                   [
-                    ['auto', '자동'],
-                    ['portrait', '세로'],
-                    ['landscape', '가로']
+                    ['auto', t('print.orientAuto')],
+                    ['portrait', t('print.orientPortrait')],
+                    ['landscape', t('print.orientLandscape')]
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -370,13 +374,13 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
             </div>
 
             <div className="print-field">
-              <span className="print-label">여백</span>
-              <div className="print-seg" role="radiogroup" aria-label="여백">
+              <span className="print-label">{t('print.margins')}</span>
+              <div className="print-seg" role="radiogroup" aria-label={t('print.margins')}>
                 {(
                   [
-                    [0, '없음'],
-                    [6, '좁게'],
-                    [12, '기본']
+                    [0, t('print.marginNone')],
+                    [6, t('print.marginNarrow')],
+                    [12, t('print.marginDefault')]
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -395,16 +399,16 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
             </div>
 
             <div className="print-field">
-              <span className="print-label">색상</span>
-              <div className="print-seg" role="radiogroup" aria-label="색상">
+              <span className="print-label">{t('print.color')}</span>
+              <div className="print-seg" role="radiogroup" aria-label={t('print.color')}>
                 {(
                   [
-                    [true, '컬러'],
-                    [false, '흑백']
+                    [true, t('print.colorColor')],
+                    [false, t('print.colorMono')]
                   ] as const
                 ).map(([value, label]) => (
                   <button
-                    key={label}
+                    key={String(value)}
                     type="button"
                     role="radio"
                     aria-checked={color === value}
@@ -420,7 +424,7 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
 
             <div className="print-field">
               <label className="print-label" htmlFor="print-duplex">
-                양면 인쇄
+                {t('print.duplex')}
               </label>
               <select
                 id="print-duplex"
@@ -429,20 +433,20 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
                 disabled={printing}
                 onChange={(event) => setDuplexMode(event.target.value as DuplexMode)}
               >
-                <option value="simplex">단면</option>
-                <option value="longEdge">긴 쪽 넘김</option>
-                <option value="shortEdge">짧은 쪽 넘김</option>
+                <option value="simplex">{t('print.duplexSimplex')}</option>
+                <option value="longEdge">{t('print.duplexLong')}</option>
+                <option value="shortEdge">{t('print.duplexShort')}</option>
               </select>
             </div>
 
             <div className="print-field">
               <label className="print-label" htmlFor="print-copies">
-                매수
+                {t('print.copies')}
               </label>
               <div className="print-copies">
                 <button
                   type="button"
-                  aria-label="매수 줄이기"
+                  aria-label={t('print.copiesDec')}
                   disabled={printing || copies <= 1}
                   onClick={() => updateCopies(copies - 1)}
                 >
@@ -470,7 +474,7 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
                 />
                 <button
                   type="button"
-                  aria-label="매수 늘리기"
+                  aria-label={t('print.copiesInc')}
                   disabled={printing || copies >= 99}
                   onClick={() => updateCopies(copies + 1)}
                 >
@@ -487,7 +491,7 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
               disabled={!canPrint}
               onClick={() => void runPrint(true)}
             >
-              시스템 인쇄 창
+              {t('print.systemDialog')}
             </button>
             <button
               type="button"
@@ -495,7 +499,7 @@ export function PrintPreviewModal({ initialRange, onClose }: PrintPreviewModalPr
               disabled={!canPrint}
               onClick={() => void runPrint(false)}
             >
-              {printing ? '인쇄 준비 중…' : '인쇄'}
+              {printing ? t('print.preparing') : t('print.submit')}
             </button>
           </div>
         </aside>

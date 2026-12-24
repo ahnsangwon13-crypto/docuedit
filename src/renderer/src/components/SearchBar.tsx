@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { useT } from '../lib/i18n'
 import { useStore } from '../store'
 import { IconChevronDown, IconChevronUp, IconClose, IconEdit } from './icons'
 
 export function SearchBar() {
+  const t = useT()
   const open = useStore((s) => s.searchOpen)
   const query = useStore((s) => s.searchQuery)
   const hits = useStore((s) => s.searchHits)
@@ -34,8 +36,8 @@ export function SearchBar() {
           <input
             ref={inputRef}
             value={query}
-            placeholder="찾기 · 한글, 영어, 숫자"
-            aria-label="찾기"
+            placeholder={t('search.inputPlaceholder')}
+            aria-label={t('search.ariaLabel')}
             spellCheck={false}
             onChange={(event) => useStore.getState().setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -63,35 +65,60 @@ export function SearchBar() {
             }}
           />
           <span className="search-count" aria-live="polite">
-            {hits.length ? `${index + 1}/${hits.length}` : query.trim() ? (pending ? '인식 중' : '없음') : pending ? '인식 중' : ''}
+            {hits.length
+              ? `${index + 1}/${hits.length}`
+              : query.trim()
+                ? pending
+                  ? t('search.scanning')
+                  : t('search.none')
+                : pending
+                  ? t('search.scanning')
+                  : ''}
           </span>
         </label>
-        <button type="button" title="이전 (Shift+Enter)" aria-label="이전" onClick={() => useStore.getState().prevHit()} disabled={hits.length === 0}>
+        <button
+          type="button"
+          title={t('search.prevTitle')}
+          aria-label={t('search.prev')}
+          onClick={() => useStore.getState().prevHit()}
+          disabled={hits.length === 0}
+        >
           <IconChevronUp />
         </button>
-        <button type="button" title="다음 (Enter)" aria-label="다음" onClick={() => useStore.getState().nextHit()} disabled={hits.length === 0}>
+        <button
+          type="button"
+          title={t('search.nextTitle')}
+          aria-label={t('search.next')}
+          onClick={() => useStore.getState().nextHit()}
+          disabled={hits.length === 0}
+        >
           <IconChevronDown size={18} />
         </button>
         <span className="search-sep" aria-hidden="true" />
         <button
           type="button"
           className="search-edit"
-          title="수정 (Ctrl+Enter) · 찾은 글자를 바로 고칩니다. 다 지우면 삭제"
+          title={t('search.editTitle')}
           onClick={() => useStore.getState().requestRedact()}
           disabled={!editable}
         >
           <IconEdit />
-          수정
+          {t('search.edit')}
         </button>
         <button
           type="button"
           className={`search-edit${replaceOpen ? ' active' : ''}`}
-          title="찾은 결과를 한 번에 바꾸기"
+          title={t('search.replaceTitle')}
           onClick={() => setReplaceOpen((v) => !v)}
         >
-          바꾸기
+          {t('search.replace')}
         </button>
-        <button type="button" title="닫기 (Esc)" aria-label="닫기" onClick={() => useStore.getState().closeSearch()}>
+        <button
+          type="button"
+          title={t('search.closeTitle')}
+          aria-label={t('common.close')}
+          onClick={() => useStore.getState().closeSearch()}
+        >
           <IconClose size={18} />
         </button>
       </div>
@@ -99,8 +126,8 @@ export function SearchBar() {
         <div className="search-replace-row">
           <input
             value={replacement}
-            placeholder="바꿀 내용 (비우면 모두 삭제)"
-            aria-label="바꿀 내용"
+            placeholder={t('search.replacePlaceholder')}
+            aria-label={t('search.replaceLabel')}
             spellCheck={false}
             onChange={(event) => setReplacement(event.target.value)}
             onKeyDown={(event) => {
@@ -120,7 +147,7 @@ export function SearchBar() {
             disabled={busy || editableCount === 0}
             onClick={runReplaceAll}
           >
-            모두 바꾸기 ({editableCount})
+            {t('search.replaceAll', { count: editableCount })}
           </button>
         </div>
       ) : null}

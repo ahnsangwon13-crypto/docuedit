@@ -46,6 +46,7 @@ import {
   IconScroll,
   IconSearch,
   IconSelect,
+  IconSettings,
   IconShapes,
   IconSign,
   IconSplit,
@@ -142,10 +143,11 @@ export function Toolbar({
   const headerRef = useRef<HTMLElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLButtonElement>(null)
+  const settingsRef = useRef<HTMLButtonElement>(null)
   const saveMenuRef = useRef<HTMLButtonElement>(null)
   const annotateRef = useRef<HTMLButtonElement>(null)
   const [collapsed, setCollapsed] = useState<CollapsibleGroup[]>([])
-  const [openMenu, setOpenMenu] = useState<'more' | 'save' | 'annotate' | null>(null)
+  const [openMenu, setOpenMenu] = useState<'more' | 'settings' | 'save' | 'annotate' | null>(null)
 
   useLayoutEffect(() => {
     const header = headerRef.current
@@ -383,6 +385,19 @@ export function Toolbar({
           tabIndex={measure ? -1 : undefined}
         >
           <IconMore />
+        </button>
+        <button
+          ref={measure ? undefined : settingsRef}
+          type="button"
+          className={`tb-btn icon-only${openMenu === 'settings' && !measure ? ' open' : ''}`}
+          title={t('toolbar.settings')}
+          aria-label={t('toolbar.settings')}
+          aria-haspopup="menu"
+          aria-expanded={!measure && openMenu === 'settings'}
+          onClick={() => setOpenMenu((open) => (open === 'settings' ? null : 'settings'))}
+          tabIndex={measure ? -1 : undefined}
+        >
+          <IconSettings />
         </button>
         {measure || !collapsed.includes('print') ? (
           <button
@@ -644,8 +659,11 @@ export function Toolbar({
       shortcut: 'C',
       disabled: busy || !selected,
       onSelect: enterCrop
-    },
-    { key: 'sep-prefs', separator: true },
+    }
+  )
+
+  const settingsItems: MenuEntry[] = [
+    { key: 'settings-h', heading: t('settings.title') },
     {
       key: 'continuous',
       label: t('more.viewContinuous'),
@@ -668,12 +686,18 @@ export function Toolbar({
     { key: 'sep-help', separator: true },
     {
       key: 'shortcuts',
-      label: t('more.shortcuts'),
+      label: t('settings.shortcuts'),
       icon: <IconHelp />,
       shortcut: 'F1',
       onSelect: onShortcuts
+    },
+    {
+      key: 'about',
+      label: t('settings.about'),
+      icon: <img src={appIcon} alt="" width="16" height="16" draggable={false} />,
+      onSelect: onAbout
     }
-  )
+  ]
 
   return (
     <header ref={headerRef} className="toolbar">
@@ -699,6 +723,14 @@ export function Toolbar({
       ) : null}
       {openMenu === 'more' ? (
         <ToolbarMenu anchorRef={moreRef} label={t('toolbar.more')} items={moreItems} onClose={() => setOpenMenu(null)} />
+      ) : null}
+      {openMenu === 'settings' ? (
+        <ToolbarMenu
+          anchorRef={settingsRef}
+          label={t('toolbar.settings')}
+          items={settingsItems}
+          onClose={() => setOpenMenu(null)}
+        />
       ) : null}
     </header>
   )

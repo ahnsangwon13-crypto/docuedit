@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useT } from '../lib/i18n'
 import { settleDirtyDocuments } from '../lib/unsaved'
 
 interface UpdateHistoryEntry {
@@ -25,6 +26,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function UpdateDialog({ offer, onLater }: UpdateDialogProps) {
+  const t = useT()
   const laterRef = useRef<HTMLButtonElement>(null)
   const onLaterRef = useRef(onLater)
   const [installing, setInstalling] = useState(false)
@@ -82,14 +84,14 @@ export function UpdateDialog({ offer, onLater }: UpdateDialogProps) {
         aria-modal="true"
         aria-labelledby="update-title"
       >
-        <h2 id="update-title">새로운 업데이트가 있습니다. 업데이트를 진행하시겠습니까?</h2>
+        <h2 id="update-title">{t('update.title')}</h2>
         <p className="update-version">
-          버전 {offer.version}
-          {offer.fast ? ' · 설치 창 없이 바로 적용됩니다' : ''}
+          {t('update.version', { version: offer.version })}
+          {offer.fast ? t('update.fastHint') : ''}
         </p>
         {offer.notes.length > 0 ? (
           <div className="update-section">
-            <p className="update-label">이번 변경</p>
+            <p className="update-label">{t('update.changes')}</p>
             <ul className="update-notes">
               {offer.notes.map((note) => (
                 <li key={note}>{note}</li>
@@ -99,7 +101,7 @@ export function UpdateDialog({ offer, onLater }: UpdateDialogProps) {
         ) : null}
         {history.length > 0 ? (
           <div className="update-section update-history">
-            <p className="update-label">업데이트 진행 내역</p>
+            <p className="update-label">{t('update.history')}</p>
             <ul className="update-history-list">
               {history.map((entry) => (
                 <li key={`${entry.version}-${entry.date}`}>
@@ -117,22 +119,31 @@ export function UpdateDialog({ offer, onLater }: UpdateDialogProps) {
           <p className="update-status">
             {offer.fast
               ? percent == null || percent >= 100
-                ? '업데이트를 적용하고 다시 시작하는 중…'
-                : `업데이트를 받는 중… ${percent}%`
+                ? t('update.applyingRestart')
+                : t('update.downloadingFast', { percent })
               : percent == null
-                ? '설치 파일을 받는 중…'
-                : `설치 파일을 받는 중… ${percent}%${progress ? ` (${formatBytes(progress.received)})` : ''}`}
+                ? t('update.downloadingInstaller')
+                : t('update.downloadingInstallerPct', {
+                    percent,
+                    size: progress ? ` (${formatBytes(progress.received)})` : ''
+                  })}
           </p>
         ) : offer.fast ? (
-          <p className="update-status">나중에를 눌러도 다음 실행 시 자동으로 적용됩니다.</p>
+          <p className="update-status">{t('update.autoApplyLater')}</p>
         ) : null}
-        {failed ? <p className="modal-error">업데이트를 받지 못했습니다. 나중에 다시 실행하면 확인할 수 있습니다.</p> : null}
+        {failed ? <p className="modal-error">{t('update.failed')}</p> : null}
         <div className="modal-actions">
           <button ref={laterRef} type="button" onClick={onLater} disabled={installing}>
-            나중에
+            {t('update.later')}
           </button>
           <button type="button" className="primary" onClick={() => void install()} disabled={installing}>
-            {installing ? (offer.fast ? '적용 중' : '받는 중') : offer.fast ? '지금 적용' : '업데이트'}
+            {installing
+              ? offer.fast
+                ? t('update.applying')
+                : t('update.downloading')
+              : offer.fast
+                ? t('update.applyNow')
+                : t('update.install')}
           </button>
         </div>
       </div>

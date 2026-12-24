@@ -24,7 +24,16 @@ interface PageListProps {
   onToggleOverview: () => void
 }
 
-function SortablePage({ page, selected }: { page: PageItem; selected: boolean }) {
+function SortablePage({
+  page,
+  selected,
+  onContextMenu
+}: {
+  page: PageItem
+  selected: boolean
+  onContextMenu: (event: React.MouseEvent<HTMLButtonElement>, pageId: string) => void
+}) {
+  const t = useT()
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: page.id })
   const index = useStore((s) => s.pages.findIndex((item) => item.id === page.id))
   const thumb = useThumbnail(page.imageUrl)
@@ -36,10 +45,15 @@ function SortablePage({ page, selected }: { page: PageItem; selected: boolean })
       className={`page-card ${selected ? 'selected' : ''}`}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       onClick={() => useStore.getState().selectPage(page.id)}
+      onContextMenu={(event) => onContextMenu(event, page.id)}
       {...attributes}
       {...listeners}
     >
-      <img src={thumb ?? BLANK_IMAGE} alt={`${index + 1}페이지`} style={{ aspectRatio: `${page.width} / ${page.height}` }} />
+      <img
+        src={thumb ?? BLANK_IMAGE}
+        alt={t('page.n', { n: index + 1 })}
+        style={{ aspectRatio: `${page.width} / ${page.height}` }}
+      />
       <div className="page-meta">
         <span>{index + 1}</span>
       </div>
@@ -91,11 +105,49 @@ export function PageList({ collapsed, onToggleCollapse, overview, onToggleOvervi
   const outline = activeDoc?.outline
   const hasOutline = Boolean(outline && outline.length > 0)
   const [tab, setTab] = useState<'pages' | 'outline'>('pages')
+  const [pageMenu, setPageMenu] = useState<{ pageId: string; x: number; y: number } | null>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
   useEffect(() => {
     if (!hasOutline && tab === 'outline') setTab('pages')
   }, [hasOutline, tab, activeDoc?.id])
+
+  useEffect(() => {
+    if (!pageMenu) return
+    function onPointerDown(event: PointerEvent): void {
+      if (event.target instanceof Element && event.target.closest('.ctx-menu')) return
+      setPageMenu(null)
+    }
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setPageMenu(null)
+      }
+    }
+    function onClose(): void {
+      setPageMenu(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', onClose)
+    window.addEventListener('blur', onClose)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('resize', onClose)
+      window.removeEventListener('blur', onClose)
+    }
+  }, [pageMenu])
+
+  function openPageMenu(event: React.MouseEvent<HTMLButtonElement>, pageId: string): void {
+    event.preventDefault()
+    event.stopPropagation()
+    const menuW = 200
+    const menuH = 210
+    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuW - 8))
+    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuH - 8))
+    setPageMenu({ pageId, x, y })
+  }
 
   useEffect(() => {
     if (collapsed || tab !== 'pages') return
@@ -215,16 +267,87 @@ export function PageList({ collapsed, onToggleCollapse, overview, onToggleOvervi
           />
         </div>
       ) : (
-        <div className="sidebar-list">
+        <div className="sidebar-list" onScroll={() => setPageMenu(null)}>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
             <SortableContext items={pages.map((page) => page.id)} strategy={verticalListSortingStrategy}>
               {pages.map((page) => (
-                <SortablePage key={page.id} page={page} selected={page.id === selectedId} />
+                <SortablePage
+                  key={page.id}
+                  page={page}
+                  selected={page.id === selectedId}
+                  onContextMenu={openPageMenu}
+                />
               ))}
             </SortableContext>
           </DndContext>
         </div>
       )}
+      {pageMenu ? (
+        <div
+          className="ctx-menu"
+          style={{ left: pageMenu.x, top: pageMenu.y }}
+          role="menu"
+          aria-label={t('pageMenu.ariaLabel')}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = pageMenu.pageId
+              setPageMenu(null)
+              void useStore.getState().rotatePage(id, 'left')
+            }}
+          >
+            {t('pageMenu.rotateLeft')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = pageMenu.pageId
+              setPageMenu(null)
+              void useStore.getState().rotatePage(id, 'right')
+            }}
+          >
+            {t('pageMenu.rotateRight')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = pageMenu.pageId
+              setPageMenu(null)
+              useStore.getState().duplicatePage(id)
+            }}
+          >
+            {t('pageMenu.duplicate')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = pageMenu.pageId
+              setPageMenu(null)
+              void useStore.getState().exportSelectedPagesPdf([id])
+            }}
+          >
+            {t('pageMenu.exportPdf')}
+          </button>
+          <div className="ctx-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="danger"
+            onClick={() => {
+              const id = pageMenu.pageId
+              setPageMenu(null)
+              useStore.getState().deletePage(id)
+            }}
+          >
+            {t('pageMenu.delete')}
+          </button>
+        </div>
+      ) : null}
       <div className="sidebar-footer">
         <button
           type="button"

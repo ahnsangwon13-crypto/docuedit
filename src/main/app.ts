@@ -780,6 +780,44 @@ if (!gotLock) {
       }
     })
 
+    ipcMain.handle('fs:openRecentFile', async (_event, filePath: unknown) => {
+      if (typeof filePath !== 'string' || !filePath.trim()) {
+        return { ok: false }
+      }
+      const resolved = resolvePath(filePath.trim())
+      const ext = extname(resolved).toLowerCase()
+      const mime = MIME[ext]
+      if (!mime) {
+        return { ok: false }
+      }
+      if (!existsSync(resolved)) {
+        return { ok: false, missing: true }
+      }
+      try {
+        const info = await stat(resolved)
+        if (!info.isFile()) {
+          return { ok: false, missing: true }
+        }
+        const buf = await readFile(resolved)
+        allowReadPath(resolved)
+        if (ext === '.pdf') allowSavePath(resolved)
+        const data = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+        return {
+          ok: true,
+          file: {
+            name: basename(resolved),
+            mime,
+            path: resolved,
+            data
+          }
+        }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code
+        if (code === 'ENOENT') return { ok: false, missing: true }
+        return { ok: false }
+      }
+    })
+
     ipcMain.handle(
       'dialog:savePdf',
       async (_event, bytes: unknown, defaultName?: string, overwritePath?: string, title?: string) => {

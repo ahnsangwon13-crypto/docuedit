@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useAppInfo } from '../lib/appInfo'
+import { useT } from '../lib/i18n'
 import appIcon from '../assets/icon.svg'
 import { Wordmark } from './Wordmark'
 
@@ -17,6 +18,7 @@ const OPEN_SOURCE: ReadonlyArray<readonly [string, string]> = [
 ]
 
 export function AboutDialog({ onClose }: AboutDialogProps) {
+  const t = useT()
   const info = useAppInfo()
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -82,8 +84,8 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
           ref={closeRef}
           type="button"
           className="about-close"
-          title="닫기"
-          aria-label="닫기"
+          title={t('common.close')}
+          aria-label={t('common.close')}
           onClick={onClose}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -96,22 +98,22 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
             <h2 id="about-title" aria-label={info?.name ?? 'DocuEdit'}>
               <Wordmark />
             </h2>
-            <p className="about-version">버전 {info?.version ?? '—'}</p>
+            <p className="about-version">{t('about.version', { version: info?.version ?? '—' })}</p>
           </div>
         </div>
         <dl className="about-list">
           <div>
-            <dt>제작자</dt>
+            <dt>{t('about.author')}</dt>
             <dd>{info?.author ?? '—'}</dd>
           </div>
           <div>
-            <dt>저작권</dt>
+            <dt>{t('about.copyright')}</dt>
             <dd>{info?.copyright ?? '—'}</dd>
           </div>
         </dl>
-        <p className="about-note">서류는 인터넷 연결 없이 이 PC에서만 처리됩니다.</p>
+        <p className="about-note">{t('about.privacyNote')}</p>
         <p className="about-oss">
-          <strong>오픈소스 구성요소</strong>
+          <strong>{t('about.openSource')}</strong>
           {OPEN_SOURCE.map(([name, license]) => `${name} (${license})`).join(' · ')}
         </p>
         {info ? (
@@ -121,7 +123,7 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
         ) : null}
         <div className="modal-actions">
           <button type="button" className="primary" onClick={onClose}>
-            확인
+            {t('common.confirm')}
           </button>
         </div>
       </div>

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useT } from '../lib/i18n'
 import { answerUnsaved, getUnsavedPrompt, subscribeUnsaved } from '../lib/unsaved'
 
 export function UnsavedDialog() {
+  const t = useT()
   const prompt = useSyncExternalStore(subscribeUnsaved, getUnsavedPrompt, getUnsavedPrompt)
   const saveRef = useRef<HTMLButtonElement>(null)
 
@@ -23,10 +25,10 @@ export function UnsavedDialog() {
   const count = prompt.names.length
   const message =
     prompt.kind === 'tab'
-      ? '이 문서에 저장하지 않은 변경 내용이 있습니다. 닫기 전에 저장할까요?'
+      ? t('unsaved.msgTab')
       : prompt.kind === 'update'
-        ? `저장하지 않은 문서가 ${count}개 있습니다. 업데이트하면 앱이 닫힙니다. 먼저 저장할까요?`
-        : `저장하지 않은 문서가 ${count}개 있습니다. 닫기 전에 저장할까요?`
+        ? t('unsaved.msgUpdate', { count })
+        : t('unsaved.msgApp', { count })
 
   return (
     <div className="modal-backdrop unsaved-backdrop" onClick={() => answerUnsaved('cancel')}>
@@ -37,7 +39,7 @@ export function UnsavedDialog() {
         aria-labelledby="unsaved-title"
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 id="unsaved-title">저장하지 않은 변경 내용</h2>
+        <h2 id="unsaved-title">{t('unsaved.title')}</h2>
         {prompt.kind === 'tab' ? (
           <p className="modal-file">{prompt.names[0]}</p>
         ) : (
@@ -50,13 +52,13 @@ export function UnsavedDialog() {
         <p className="modal-hint">{message}</p>
         <div className="modal-actions">
           <button type="button" onClick={() => answerUnsaved('cancel')}>
-            취소
+            {t('common.cancel')}
           </button>
           <button type="button" className="danger" onClick={() => answerUnsaved('discard')}>
-            저장 안 함
+            {t('unsaved.discard')}
           </button>
           <button ref={saveRef} type="button" className="primary" onClick={() => answerUnsaved('save')}>
-            저장
+            {t('common.save')}
           </button>
         </div>
       </div>

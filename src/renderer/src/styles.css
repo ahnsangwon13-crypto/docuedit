@@ -1109,7 +1109,7 @@ input:focus-visible,
   font-weight: 600;
 }
 
-.empty button {
+.empty > button {
   height: 36px;
   padding: 0 20px;
   border: 0;
@@ -1122,15 +1122,15 @@ input:focus-visible,
   transition: background-color var(--ease);
 }
 
-.empty button:hover {
+.empty > button:hover {
   background: var(--accent-hover);
 }
 
-.empty button:active {
+.empty > button:active {
   background: var(--accent-press);
 }
 
-.empty button:focus-visible {
+.empty > button:focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
@@ -3377,4 +3377,221 @@ input:focus-visible,
   background: var(--accent-fill);
   color: var(--accent-text);
   font-weight: 600;
+}
+
+/* 4.1.0 UX polish: recent files, context menus, multi-select, continuous active badge, cancelable busy */
+.recent-box {
+  width: min(400px, calc(100vw - 48px));
+  margin-top: 28px;
+  padding: 10px 10px 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pop);
+  box-shadow: var(--shadow-page);
+  text-align: left;
+}
+
+.recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.recent-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.recent-clear-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.recent-clear-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.recent-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--r-control);
+  transition: background-color var(--ease);
+}
+
+.recent-item:hover {
+  background: var(--hover);
+}
+
+.recent-item-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.recent-item-name {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.recent-item-dir {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.recent-item-remove {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--ease), background-color var(--ease), color var(--ease);
+}
+
+.recent-item:hover .recent-item-remove,
+.recent-item:focus-within .recent-item-remove {
+  opacity: 1;
+}
+
+.recent-item-remove:hover {
+  background: var(--press);
+  color: var(--text);
+}
+
+.ctx-menu .ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+.ctx-menu button.danger {
+  color: var(--danger);
+}
+
+.ctx-menu button.danger:hover {
+  background: var(--danger-fill);
+}
+
+.stage-inner.active-continuous {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.continuous-page-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 16;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(32, 33, 36, 0.72);
+  color: #f1f3f4;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  pointer-events: none;
+  user-select: none;
+}
+
+.continuous-page-badge.active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+[data-theme="light"] .continuous-page-badge:not(.active) {
+  background: rgba(25, 31, 40, 0.62);
+  color: #ffffff;
+}
+
+.overlay.multi-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(49, 130, 246, 0.32);
+  background-image: none;
+}
+
+.busy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pop);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.status-cancel-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease), color var(--ease);
+}
+
+.status-cancel-btn:hover {
+  background: var(--danger-fill);
+  border-color: var(--danger);
+  color: var(--danger);
 }

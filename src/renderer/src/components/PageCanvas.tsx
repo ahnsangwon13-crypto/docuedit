@@ -7,7 +7,8 @@ import { loadImage } from '../lib/images'
 import { recognizeRegion } from '../lib/ocr'
 import { pdfPageSource, renderPdfPageAt } from '../lib/pdfSource'
 import { joinWords, mergeLineRects, sameLine, selectionFromDrag, sortReadingOrder, wordAtPoint, wordsForSelection } from '../lib/ocrSelect'
-import { useViewMode } from '../lib/prefs'
+import { t as translate, useT } from '../lib/i18n'
+import { getLang, useViewMode } from '../lib/prefs'
 import { fontStack, lastFontFamily, measureTextWidth, overlayBaseline, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from '../lib/textMetrics'
 import { matchFont } from '../lib/fontMatch'
 import { estimatedFontSize, fontForWordHeight, matchedFontSize, wordRuns } from '../lib/textMatch'
@@ -365,29 +366,23 @@ function OverlayTextEditor({
   )
 }
 
-const MODE_PILL: Partial<Record<Tool, { label: string; desc: string }>> = {
-  text: { label: '텍스트', desc: '드래그해서 글상자 만들기' },
-  sign: { label: '서명', desc: '클릭해서 붙이기' },
-  redact: { label: '수정하기', desc: '글자를 클릭하거나 드래그 · 다 지우면 삭제 · Esc 취소' },
-  mask: { label: '가리기', desc: '드래그로 가리기' },
-  crop: { label: '자르기', desc: '남길 영역을 드래그한 뒤 적용(Enter)을 누르세요' },
-  regionOcr: { label: '영역 인식', desc: '읽을 영역을 드래그하면 다시 읽어 복사하거나 바로 수정할 수 있습니다' },
-  symbol: { label: '기호', desc: '클릭해서 기호 찍기' },
-  highlight: { label: '형광펜', desc: '드래그해서 강조하기' },
-  shape: { label: '도형', desc: '드래그해서 그리기' }
+const MODE_PILL_KEYS: Partial<Record<Tool, { label: string; desc: string }>> = {
+  text: { label: 'canvas.mode.text.label', desc: 'canvas.mode.text.desc' },
+  sign: { label: 'canvas.mode.sign.label', desc: 'canvas.mode.sign.desc' },
+  redact: { label: 'canvas.mode.redact.label', desc: 'canvas.mode.redact.desc' },
+  mask: { label: 'canvas.mode.mask.label', desc: 'canvas.mode.mask.desc' },
+  crop: { label: 'canvas.mode.crop.label', desc: 'canvas.mode.crop.desc' },
+  regionOcr: { label: 'canvas.mode.regionOcr.label', desc: 'canvas.mode.regionOcr.desc' },
+  symbol: { label: 'canvas.mode.symbol.label', desc: 'canvas.mode.symbol.desc' },
+  highlight: { label: 'canvas.mode.highlight.label', desc: 'canvas.mode.highlight.desc' },
+  shape: { label: 'canvas.mode.shape.label', desc: 'canvas.mode.shape.desc' }
 }
 
 const SYMBOL_COLORS = ['#111827', '#1d4ed8', '#dc2626'] as const
 const HIGHLIGHT_COLORS = ['#fde047', '#86efac', '#f9a8d4', '#93c5fd'] as const
 const SHAPE_COLORS = ['#dc2626', '#1d4ed8', '#111827', '#16a34a'] as const
 const STROKE_WIDTHS = [2, 3, 5] as const
-const PII_CHIP_OPTIONS: Array<{ kind: PiiKind; label: string }> = [
-  { kind: 'rrn', label: '주민번호' },
-  { kind: 'phone', label: '전화' },
-  { kind: 'account', label: '계좌' },
-  { kind: 'bizno', label: '사업자' },
-  { kind: 'email', label: '이메일' }
-]
+const PII_CHIP_KINDS: PiiKind[] = ['rrn', 'phone', 'account', 'bizno', 'email']
 
 function isBoxDrawTool(tool: Tool): boolean {
   return (
@@ -633,6 +628,7 @@ function ContinuousPageCard({
   stageEl: HTMLDivElement | null
   onSelect: () => void
 }) {
+  const t = useT()
   const cardRef = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
 
@@ -659,10 +655,12 @@ function ContinuousPageCard({
       ref={cardRef}
       className="continuous-page-card"
       style={{ width, height }}
-      onClick={onSelect}
+      onPointerDown={(event) => {
+        if (event.button === 0) onSelect()
+      }}
       role="button"
       tabIndex={0}
-      aria-label={`${pageIndex + 1}페이지`}
+      aria-label={t('page.n', { n: pageIndex + 1 })}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
@@ -670,6 +668,9 @@ function ContinuousPageCard({
         }
       }}
     >
+      <span className="continuous-page-badge" aria-hidden="true">
+        {pageIndex + 1} / {totalPages}
+      </span>
       {visible ? (
         <>
           <PageBitmap src={item.imageUrl} width={width} height={height} />
@@ -889,7 +890,9 @@ function writeClipboard(text: string, keepTextClip = false): boolean {
 function copyPickedText(text: string): void {
   if (!text || !writeClipboard(text)) return
   const flat = text.replace(/\s+/g, ' ').trim()
-  useStore.getState().setToast(`'${flat.length > 24 ? `${flat.slice(0, 24)}…` : flat}' 복사했습니다.`)
+  useStore
+    .getState()
+    .setToast(translate('canvas.copiedText', { text: flat.length > 24 ? `${flat.slice(0, 24)}…` : flat }))
 }
 
 function readClipboard(event?: ClipboardEvent): string {
@@ -927,6 +930,7 @@ function pasteAsOverlay(page: PageItem, text: string, at: { x: number; y: number
 }
 
 export function PageCanvas() {
+  const t = useT()
   const activeDoc = useStore((s) => s.documents.find((item) => item.id === s.activeDocId))
   const pages = activeDoc?.pages ?? useStore.getState().pages
   const selectedId = useStore((s) => s.selectedId)
@@ -956,6 +960,8 @@ export function PageCanvas() {
   const scrollSelectingRef = useRef<string | null>(null)
   const continuousClickRef = useRef<string | null>(null)
   const selectedOverlayId = useStore((s) => s.selectedOverlayId)
+  const selectedOverlayIds = useStore((s) => s.selectedOverlayIds)
+  const isMultiSelected = selectedOverlayIds.length > 1
   const pendingSignature = useStore((s) => s.pendingSignature)
   const status = useStore((s) => s.status)
   const zoom = useStore((s) => s.zoom)
@@ -968,12 +974,19 @@ export function PageCanvas() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const drag = useRef<{
     overlayId: string
+    ids: string[]
     dx: number
     dy: number
+    lastX: number
+    lastY: number
+    startX: number
+    startY: number
     sx: number
     sy: number
     moved: boolean
     fromHandle: boolean
+    wasAlreadyMulti: boolean
+    historyKey: string
   } | null>(null)
   const resize = useRef<{
     overlayId: string
@@ -1026,6 +1039,9 @@ export function PageCanvas() {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const menuOpenRef = useRef(false)
   menuOpenRef.current = menu !== null
+  const [overlayMenu, setOverlayMenu] = useState<{ overlayId: string; x: number; y: number } | null>(null)
+  const overlayMenuOpenRef = useRef(false)
+  overlayMenuOpenRef.current = overlayMenu !== null
   const redactRequest = useStore((s) => s.redactRequest)
   const editingIdRef = useRef<string | null>(null)
   const [session, setSession] = useState<RedactSession | null>(null)
@@ -1089,6 +1105,8 @@ export function PageCanvas() {
     if (!stage) return
 
     function onStageScroll(): void {
+      if (overlayMenuOpenRef.current) setOverlayMenu(null)
+      if (menuOpenRef.current) setMenu(null)
       const prev = prevViewRef.current
       if (prev && stage) {
         prev.scrollLeft = stage.scrollLeft
@@ -1163,7 +1181,7 @@ export function PageCanvas() {
       if (viewModeRef.current === 'continuous') return
       if (event.shiftKey || event.altKey) return
       if (spaceHeld.current || pan.current) return
-      if (isTypingTarget(event.target) || editingIdRef.current || sessionRef.current || menuOpenRef.current) return
+      if (isTypingTarget(event.target) || editingIdRef.current || sessionRef.current || menuOpenRef.current || overlayMenuOpenRef.current) return
       if (document.querySelector('.modal-backdrop, .pop-menu')) return
       if (stage.scrollHeight > stage.clientHeight + 2) return
       if (Math.abs(event.deltaY) < 4 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
@@ -1235,6 +1253,7 @@ export function PageCanvas() {
     setSel(null)
     setMarquee(null)
     setMenu(null)
+    setOverlayMenu(null)
     setHoverIdx(-1)
   }, [page?.id, page?.width, page?.height])
 
@@ -1308,14 +1327,25 @@ export function PageCanvas() {
   }, [hand])
 
   useEffect(() => {
-    if (!menu) return
+    if (!menu && !overlayMenu) return
     function close(event: PointerEvent): void {
       if (event.target instanceof Element && event.target.closest('.ctx-menu')) return
       setMenu(null)
+      setOverlayMenu(null)
+    }
+    function closeAll(): void {
+      setMenu(null)
+      setOverlayMenu(null)
     }
     window.addEventListener('pointerdown', close)
-    return () => window.removeEventListener('pointerdown', close)
-  }, [menu])
+    window.addEventListener('resize', closeAll)
+    window.addEventListener('blur', closeAll)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('resize', closeAll)
+      window.removeEventListener('blur', closeAll)
+    }
+  }, [menu, overlayMenu])
 
   useEffect(() => {
     function copySelection(event?: ClipboardEvent | KeyboardEvent): boolean {
@@ -1393,7 +1423,7 @@ export function PageCanvas() {
       }
       event.preventDefault()
       event.stopPropagation()
-      useStore.getState().setToast('글상자를 복사했습니다.')
+      useStore.getState().setToast(translate('canvas.copiedTextBox'))
       return true
     }
 
@@ -1580,18 +1610,14 @@ export function PageCanvas() {
         !document.querySelector('.modal-backdrop, .pop-menu')
       ) {
         const current = pageRef.current
-        const overlayId = useStore.getState().selectedOverlayId
-        const overlay = current && overlayId ? current.overlays.find((item) => item.id === overlayId) : undefined
-        if (current && overlay) {
+        const overlayIds = useStore.getState().selectedOverlayIds
+        if (current && overlayIds.length > 0) {
           event.preventDefault()
           event.stopPropagation()
           const step = event.shiftKey ? 10 : 1
           const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0
           const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0
-          const next = clampOverlayPos(overlay, overlay.x + dx, overlay.y + dy, current.width, current.height)
-          if (next.x !== overlay.x || next.y !== overlay.y) {
-            useStore.getState().updateOverlay(current.id, { ...overlay, x: next.x, y: next.y }, `nudge:${overlay.id}`)
-          }
+          useStore.getState().moveOverlaysBy(current.id, overlayIds, dx, dy, `nudge:${overlayIds.join(',')}`)
           return
         }
       }
@@ -1604,11 +1630,12 @@ export function PageCanvas() {
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && !isTypingTarget(event.target)) {
         const current = pageRef.current
-        const overlayId = useStore.getState().selectedOverlayId
-        if (current && overlayId && !editingIdRef.current) {
+        const overlayIds = useStore.getState().selectedOverlayIds
+        if (current && overlayIds.length > 0 && !editingIdRef.current) {
           event.preventDefault()
           event.stopPropagation()
-          useStore.getState().removeOverlay(current.id, overlayId)
+          if (overlayIds.length > 1) useStore.getState().removeOverlays(current.id, overlayIds)
+          else useStore.getState().removeOverlay(current.id, overlayIds[0])
           return
         }
       }
@@ -1628,9 +1655,10 @@ export function PageCanvas() {
           return
         }
         // Lets App skip the 선택-mode reset: this Esc only dismisses the selection or menu.
-        if (selTextRef.current || menuOpenRef.current) event.preventDefault()
+        if (selTextRef.current || menuOpenRef.current || overlayMenuOpenRef.current) event.preventDefault()
         setSel(null)
         setMenu(null)
+        setOverlayMenu(null)
       }
     }
 
@@ -1902,7 +1930,7 @@ export function PageCanvas() {
         const box = { x, y, width: clampedW, height: clampedH }
         const targetPageId = current.id
         setRegionResult(null)
-        useStore.getState().setToast('선택 영역을 다시 읽는 중…')
+        useStore.getState().setToast(translate('canvas.regionOcrScanning'))
         void recognizeRegion(current.imageUrl, { width: current.width, height: current.height }, box).then((text) => {
           if (regionOcrNonce.current !== req || pageRef.current?.id !== targetPageId || toolRef.current !== 'regionOcr') {
             return
@@ -1912,7 +1940,7 @@ export function PageCanvas() {
             copyPickedText(clean)
             setRegionResult({ pageId: targetPageId, box, text: clean })
           } else {
-            useStore.getState().setToast('선택 영역에서 글자를 찾지 못했습니다.')
+            useStore.getState().setToast(translate('canvas.regionOcrEmpty'))
           }
         })
         return
@@ -2024,18 +2052,35 @@ export function PageCanvas() {
 
       const gesture = drag.current
       if (!gesture) return
+      const wasMoved = gesture.moved
+      if (!gesture.moved && Math.hypot(event.clientX - gesture.sx, event.clientY - gesture.sy) > 4) {
+        gesture.moved = true
+      }
+      if (!gesture.moved) return
+      skipStageClick.current = true
+      if (gesture.ids.length > 1) {
+        const stepX = wasMoved ? at.x - gesture.lastX : at.x - gesture.startX
+        const stepY = wasMoved ? at.y - gesture.lastY : at.y - gesture.startY
+        gesture.lastX = at.x
+        gesture.lastY = at.y
+        if (stepX !== 0 || stepY !== 0) {
+          useStore.getState().moveOverlaysBy(current.id, gesture.ids, stepX, stepY, gesture.historyKey)
+        }
+        return
+      }
       const overlay = current.overlays.find((item) => item.id === gesture.overlayId)
       if (!overlay) return
       const next = clampOverlayPos(overlay, at.x - gesture.dx, at.y - gesture.dy, current.width, current.height)
-      if (Math.hypot(event.clientX - gesture.sx, event.clientY - gesture.sy) > 4) gesture.moved = true
-      if (!gesture.moved) return
-      skipStageClick.current = true
-      useStore.getState().updateOverlay(current.id, { ...overlay, x: next.x, y: next.y })
+      useStore.getState().updateOverlay(current.id, { ...overlay, x: next.x, y: next.y }, gesture.historyKey)
     }
 
     function onUp(): void {
+      const gesture = drag.current
       drag.current = null
       resize.current = null
+      if (gesture && !gesture.moved && gesture.wasAlreadyMulti) {
+        useStore.getState().selectOverlay(gesture.overlayId)
+      }
     }
 
     window.addEventListener('pointermove', onMove)
@@ -2252,32 +2297,66 @@ export function PageCanvas() {
   }
 
   function onOverlayPointerDown(event: React.PointerEvent, overlay: Overlay, fromHandle = false): void {
-    if (spaceHeld.current) return
+    if (spaceHeld.current || event.button !== 0) return
     event.stopPropagation()
     if (!page) return
     if (!fromHandle && editingId === overlay.id) return
     if (!fromHandle && session?.ids.includes(overlay.id)) return
     setSel(null)
     setMenu(null)
+    setOverlayMenu(null)
     if (tool === 'redact' && overlay.type === 'text' && !fromHandle) {
       event.preventDefault()
       reopenText(overlay)
       return
     }
-    useStore.getState().selectOverlay(overlay.id)
+    if (event.shiftKey) {
+      useStore.getState().selectOverlay(overlay.id, { toggle: true })
+      event.preventDefault()
+      return
+    }
+    const currentIds = useStore.getState().selectedOverlayIds
+    const alreadyMulti = currentIds.length > 1 && currentIds.includes(overlay.id)
+    if (!alreadyMulti) {
+      useStore.getState().selectOverlay(overlay.id)
+    }
+    const dragIds = alreadyMulti ? currentIds : [overlay.id]
     const at = pagePoint(event)
     if (!at) return
     drag.current = {
       overlayId: overlay.id,
+      ids: dragIds,
       dx: at.x - overlay.x,
       dy: at.y - overlay.y,
+      lastX: at.x,
+      lastY: at.y,
+      startX: at.x,
+      startY: at.y,
       sx: event.clientX,
       sy: event.clientY,
       moved: false,
-      fromHandle
+      fromHandle,
+      wasAlreadyMulti: alreadyMulti,
+      historyKey: `drag:${dragIds.join(',')}:${Date.now()}`
     }
     event.currentTarget.setPointerCapture(event.pointerId)
     event.preventDefault()
+  }
+
+  function onOverlayContextMenu(event: React.MouseEvent, overlay: Overlay): void {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!page || spaceHeld.current) return
+    setMenu(null)
+    const store = useStore.getState()
+    if (!store.selectedOverlayIds.includes(overlay.id)) {
+      store.selectOverlay(overlay.id)
+    }
+    const menuW = 190
+    const menuH = 175
+    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuW - 8))
+    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuH - 8))
+    setOverlayMenu({ overlayId: overlay.id, x, y })
   }
 
   function onResizePointerDown(event: React.PointerEvent, overlay: Overlay, handle: ResizeHandle): void {
@@ -2321,7 +2400,8 @@ export function PageCanvas() {
 
   function ocrReady(): boolean {
     if (page?.ocrWords !== undefined) return true
-    useStore.getState().setToast(status.startsWith('글자 인식') ? status : '글자 인식 중')
+    const msg = status.startsWith('글자 인식') && getLang() !== 'en' ? status : t('canvas.ocrScanning')
+    useStore.getState().setToast(msg)
     return false
   }
 
@@ -2655,17 +2735,20 @@ export function PageCanvas() {
     return () => window.removeEventListener('keydown', onCropKey)
   }, [tool])
 
-  const modePill = MODE_PILL[tool]
-  const ocrStatus = status.startsWith('글자 인식') ? status : '글자 인식 중'
-  const selectedTextOverlay = selectedOverlayId
-    ? page.overlays.find((item): item is TextOverlay => item.type === 'text' && item.id === selectedOverlayId)
-    : undefined
-  const selectedAnnotOverlay = selectedOverlayId
-    ? page.overlays.find(
-        (item): item is SymbolOverlay | ShapeOverlay =>
-          (item.type === 'symbol' || item.type === 'shape') && item.id === selectedOverlayId
-      )
-    : undefined
+  const modePillKey = MODE_PILL_KEYS[tool]
+  const modePill = modePillKey ? { label: t(modePillKey.label), desc: t(modePillKey.desc) } : undefined
+  const ocrStatus = status.startsWith('글자 인식') && getLang() !== 'en' ? status : t('canvas.ocrScanning')
+  const selectedTextOverlay =
+    !isMultiSelected && selectedOverlayId
+      ? page.overlays.find((item): item is TextOverlay => item.type === 'text' && item.id === selectedOverlayId)
+      : undefined
+  const selectedAnnotOverlay =
+    !isMultiSelected && selectedOverlayId
+      ? page.overlays.find(
+          (item): item is SymbolOverlay | ShapeOverlay =>
+            (item.type === 'symbol' || item.type === 'shape') && item.id === selectedOverlayId
+        )
+      : undefined
 
   function pickAnnotColor(nextColor: string): void {
     const store = useStore.getState()
@@ -2688,7 +2771,7 @@ export function PageCanvas() {
 
   const activeStageInner = (
     <div
-      className={`stage-inner${tool !== 'sign' && tool !== 'symbol' && !hand ? ' can-select-text' : ''}${isBoxDrawTool(tool) && !hand ? ' draw-text' : ''}${((tool === 'sign' && pendingSignature) || tool === 'symbol') && !hand ? ' place-sign' : ''}`}
+      className={`stage-inner${isContinuous ? ' active-continuous' : ''}${tool !== 'sign' && tool !== 'symbol' && !hand ? ' can-select-text' : ''}${isBoxDrawTool(tool) && !hand ? ' draw-text' : ''}${((tool === 'sign' && pendingSignature) || tool === 'symbol') && !hand ? ' place-sign' : ''}`}
       ref={innerRef}
       style={{
         width: displayWidth,
@@ -2696,6 +2779,11 @@ export function PageCanvas() {
       }}
       onClick={(event) => void onStageClick(event)}
     >
+      {isContinuous ? (
+        <span className="continuous-page-badge active" aria-hidden="true">
+          {pageIndex + 1} / {pages.length}
+        </span>
+      ) : null}
       <PageBitmap src={page.imageUrl} width={displayWidth} height={displayHeight} />
       {selRects.map((rect, index) => (
         <div
@@ -2785,7 +2873,9 @@ export function PageCanvas() {
         />
       ) : null}
       {page.overlays.map((overlay) => {
-        const selected = selectedOverlayId === overlay.id
+        const selected = selectedOverlayIds.includes(overlay.id)
+        const multiClass = selected && isMultiSelected ? ' multi-selected' : ''
+        const showSingleChrome = selected && !isMultiSelected
         const empty = overlay.type === 'text' && isEmptyText(overlay)
         if (overlay.type === 'text') {
           const inSession = session?.ids.includes(overlay.id) ?? false
@@ -2795,7 +2885,7 @@ export function PageCanvas() {
             <div
               key={overlay.id}
               data-overlay-id={overlay.id}
-              className={`overlay text ${overlay.fillBg ? 'fill' : ''} ${selected ? 'selected' : ''} ${empty ? 'empty' : ''} ${editing ? 'editing' : ''} ${tool === 'redact' && !inSession ? 'redact-target' : ''}`}
+              className={`overlay text ${overlay.fillBg ? 'fill' : ''} ${selected ? 'selected' : ''}${multiClass} ${empty ? 'empty' : ''} ${editing ? 'editing' : ''} ${tool === 'redact' && !inSession ? 'redact-target' : ''}`}
               style={{
                 left: overlay.x * scale,
                 top: overlay.y * scale,
@@ -2805,6 +2895,7 @@ export function PageCanvas() {
               }}
               onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
               onClick={(event) => event.stopPropagation()}
+              onContextMenu={(event) => onOverlayContextMenu(event, overlay)}
               onDoubleClick={(event) => {
                 event.stopPropagation()
                 if (tool === 'redact') return
@@ -2821,7 +2912,7 @@ export function PageCanvas() {
                 onFocus={inSession ? () => useStore.getState().selectOverlay(overlay.id) : undefined}
                 onEdgePointerDown={(event) => onOverlayPointerDown(event, overlay, true)}
               />
-              {selected
+              {showSingleChrome
                 ? RESIZE_HANDLES.map((handle) => (
                     <span
                       key={handle}
@@ -2838,7 +2929,7 @@ export function PageCanvas() {
             <div
               key={overlay.id}
               data-overlay-id={overlay.id}
-              className={`overlay erase ${selected ? 'selected' : ''}`}
+              className={`overlay erase ${selected ? 'selected' : ''}${multiClass}`}
               style={{
                 left: overlay.x * scale,
                 top: overlay.y * scale,
@@ -2849,23 +2940,24 @@ export function PageCanvas() {
               }}
               onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
               onClick={(event) => event.stopPropagation()}
+              onContextMenu={(event) => onOverlayContextMenu(event, overlay)}
             >
-              {selected ? (
+              {showSingleChrome ? (
                 <button
                   type="button"
                   className="overlay-delete"
-                  title="지우기 삭제"
-                  aria-label="지우기 삭제"
+                  title={t('canvas.deleteMask')}
+                  aria-label={t('canvas.deleteMask')}
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation()
                     useStore.getState().removeOverlay(page.id, overlay.id)
                   }}
                 >
-                  삭제
+                  {t('common.delete')}
                 </button>
               ) : null}
-              {selected
+              {showSingleChrome
                 ? RESIZE_HANDLES.map((handle) => (
                     <span
                       key={handle}
@@ -2879,11 +2971,12 @@ export function PageCanvas() {
         }
         if (overlay.type === 'shape') {
           const isHighlight = overlay.kind === 'highlight'
+          const delLabel = isHighlight ? t('canvas.deleteHighlight') : t('canvas.deleteShape')
           return (
             <div
               key={overlay.id}
               data-overlay-id={overlay.id}
-              className={`overlay shape${isHighlight ? ' highlight' : ''}${selected ? ' selected' : ''}`}
+              className={`overlay shape${isHighlight ? ' highlight' : ''}${selected ? ' selected' : ''}${multiClass}`}
               style={{
                 left: overlay.x * scale,
                 top: overlay.y * scale,
@@ -2893,20 +2986,21 @@ export function PageCanvas() {
               }}
               onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
               onClick={(event) => event.stopPropagation()}
+              onContextMenu={(event) => onOverlayContextMenu(event, overlay)}
             >
-              {selected ? (
+              {showSingleChrome ? (
                 <button
                   type="button"
                   className="overlay-delete"
-                  title={isHighlight ? '형광펜 삭제' : '도형 삭제'}
-                  aria-label={isHighlight ? '형광펜 삭제' : '도형 삭제'}
+                  title={delLabel}
+                  aria-label={delLabel}
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation()
                     useStore.getState().removeOverlay(page.id, overlay.id)
                   }}
                 >
-                  삭제
+                  {t('common.delete')}
                 </button>
               ) : null}
               {isHighlight ? (
@@ -2917,7 +3011,7 @@ export function PageCanvas() {
               ) : (
                 <ShapeSvg overlay={overlay} scale={scale} />
               )}
-              {selected
+              {showSingleChrome
                 ? RESIZE_HANDLES.map((handle) => (
                     <span
                       key={handle}
@@ -2934,7 +3028,7 @@ export function PageCanvas() {
             <div
               key={overlay.id}
               data-overlay-id={overlay.id}
-              className={`overlay symbol${selected ? ' selected' : ''}`}
+              className={`overlay symbol${selected ? ' selected' : ''}${multiClass}`}
               style={{
                 left: overlay.x * scale,
                 top: overlay.y * scale,
@@ -2944,24 +3038,25 @@ export function PageCanvas() {
               }}
               onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
               onClick={(event) => event.stopPropagation()}
+              onContextMenu={(event) => onOverlayContextMenu(event, overlay)}
             >
-              {selected ? (
+              {showSingleChrome ? (
                 <button
                   type="button"
                   className="overlay-delete"
-                  title="기호 삭제"
-                  aria-label="기호 삭제"
+                  title={t('canvas.deleteSymbol')}
+                  aria-label={t('canvas.deleteSymbol')}
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation()
                     useStore.getState().removeOverlay(page.id, overlay.id)
                   }}
                 >
-                  삭제
+                  {t('common.delete')}
                 </button>
               ) : null}
               <SymbolSvg overlay={overlay} scale={scale} />
-              {selected
+              {showSingleChrome
                 ? (['nw', 'ne', 'se', 'sw'] as const).map((handle) => (
                     <span
                       key={handle}
@@ -2973,10 +3068,12 @@ export function PageCanvas() {
             </div>
           )
         }
+        const stampDelLabel = overlay.type === 'image' ? t('canvas.deleteImage') : t('canvas.deleteSignature')
         return (
           <div
             key={overlay.id}
-            className={`overlay signature ${selected ? 'selected' : ''}`}
+            data-overlay-id={overlay.id}
+            className={`overlay signature ${selected ? 'selected' : ''}${multiClass}`}
             style={{
               left: overlay.x * scale,
               top: overlay.y * scale,
@@ -2986,24 +3083,29 @@ export function PageCanvas() {
             }}
             onPointerDown={(event) => onOverlayPointerDown(event, overlay)}
             onClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => onOverlayContextMenu(event, overlay)}
           >
-            {selected ? (
+            {showSingleChrome ? (
               <button
                 type="button"
                 className="overlay-delete"
-                title={overlay.type === 'image' ? '이미지 삭제' : '서명 삭제'}
-                aria-label={overlay.type === 'image' ? '이미지 삭제' : '서명 삭제'}
+                title={stampDelLabel}
+                aria-label={stampDelLabel}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation()
                   useStore.getState().removeOverlay(page.id, overlay.id)
                 }}
               >
-                삭제
+                {t('common.delete')}
               </button>
             ) : null}
-            <img src={overlay.dataUrl} alt={overlay.type === 'image' ? '삽입 이미지' : '서명'} draggable={false} />
-            {selected
+            <img
+              src={overlay.dataUrl}
+              alt={overlay.type === 'image' ? t('canvas.altImage') : t('canvas.altSignature')}
+              draggable={false}
+            />
+            {showSingleChrome
               ? RESIZE_HANDLES.map((handle) => (
                   <span
                     key={handle}
@@ -3051,23 +3153,23 @@ export function PageCanvas() {
                 <button
                   type="button"
                   className="region-ocr-edit"
-                  title="이 영역의 글자를 지우고 바로 수정합니다"
+                  title={t('canvas.editInlineTitle')}
                   onClick={() => void editRegionOcr(regionResult)}
                 >
-                  바로 수정
+                  {t('canvas.editInline')}
                 </button>
                 <button
                   type="button"
-                  title="인식된 글자 다시 복사"
+                  title={t('canvas.copyOcrAgain')}
                   onClick={() => copyPickedText(regionResult.text)}
                 >
-                  복사
+                  {t('canvas.copy')}
                 </button>
                 <button
                   type="button"
                   className="region-ocr-close"
-                  title="닫기 (Esc)"
-                  aria-label="닫기"
+                  title={t('search.closeTitle')}
+                  aria-label={t('common.close')}
                   onClick={() => {
                     regionOcrNonce.current += 1
                     setRegionResult(null)
@@ -3130,13 +3232,71 @@ export function PageCanvas() {
         <div className="ctx-menu" style={{ left: menu.x, top: menu.y }} role="menu">
           <button
             type="button"
+            role="menuitem"
             onClick={() => {
               const text = selTextRef.current
               if (text) writeClipboard(text)
               setMenu(null)
             }}
           >
-            복사
+            {t('canvas.copy')}
+          </button>
+        </div>
+      ) : null}
+      {overlayMenu ? (
+        <div
+          className="ctx-menu"
+          style={{ left: overlayMenu.x, top: overlayMenu.y }}
+          role="menu"
+          aria-label={t('overlayMenu.ariaLabel')}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = overlayMenu.overlayId
+              setOverlayMenu(null)
+              useStore.getState().duplicateOverlay(page.id, id)
+            }}
+          >
+            {t('overlayMenu.duplicate')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = overlayMenu.overlayId
+              setOverlayMenu(null)
+              useStore.getState().bringOverlayToFront(page.id, id)
+            }}
+          >
+            {t('overlayMenu.bringToFront')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = overlayMenu.overlayId
+              setOverlayMenu(null)
+              useStore.getState().sendOverlayToBack(page.id, id)
+            }}
+          >
+            {t('overlayMenu.sendToBack')}
+          </button>
+          <div className="ctx-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="danger"
+            onClick={() => {
+              const id = overlayMenu.overlayId
+              const ids = useStore.getState().selectedOverlayIds
+              setOverlayMenu(null)
+              if (ids.length > 1) useStore.getState().removeOverlays(page.id, ids)
+              else useStore.getState().removeOverlay(page.id, id)
+            }}
+          >
+            {t('overlayMenu.delete')}
           </button>
         </div>
       ) : null}
@@ -3154,27 +3314,27 @@ export function PageCanvas() {
                 className={maskColor === '#111111' ? 'active' : ''}
                 onClick={() => useStore.getState().setMaskColor('#111111')}
               >
-                검정
+                {t('color.black')}
               </button>
               <button
                 type="button"
                 className={maskColor === '#ffffff' ? 'active' : ''}
                 onClick={() => useStore.getState().setMaskColor('#ffffff')}
               >
-                흰색
+                {t('color.white')}
               </button>
-              <span className="mode-bar-group" role="group" aria-label="개인정보 자동 가리기">
-                {PII_CHIP_OPTIONS.map((item) => {
-                  const active = piiKinds.includes(item.kind)
+              <span className="mode-bar-group" role="group" aria-label={t('canvas.maskAutoGroup')}>
+                {PII_CHIP_KINDS.map((kind) => {
+                  const active = piiKinds.includes(kind)
                   return (
                     <button
-                      key={item.kind}
+                      key={kind}
                       type="button"
                       className={`pii-chip${active ? ' active' : ''}`}
                       aria-pressed={active}
-                      onClick={() => useStore.getState().togglePiiKind(item.kind)}
+                      onClick={() => useStore.getState().togglePiiKind(kind)}
                     >
-                      {item.label}
+                      {t(`pii.short.${kind}`)}
                     </button>
                   )
                 })}
@@ -3182,27 +3342,27 @@ export function PageCanvas() {
                   type="button"
                   className="mode-bar-accent"
                   disabled={piiKinds.length === 0}
-                  title="현재 페이지의 선택한 개인정보를 자동으로 가립니다"
-                  aria-label="현재 페이지의 선택한 개인정보를 자동으로 가립니다"
+                  title={t('canvas.maskCurrentPageTitle')}
+                  aria-label={t('canvas.maskCurrentPageTitle')}
                   onClick={() => void useStore.getState().maskPii({ scope: 'current' })}
                 >
-                  현재페이지
+                  {t('canvas.maskCurrentPage')}
                 </button>
                 <button
                   type="button"
                   disabled={piiKinds.length === 0}
-                  title="전체 페이지의 선택한 개인정보를 자동으로 가립니다"
-                  aria-label="전체 페이지의 선택한 개인정보를 자동으로 가립니다"
+                  title={t('canvas.maskAllPagesTitle')}
+                  aria-label={t('canvas.maskAllPagesTitle')}
                   onClick={() => void useStore.getState().maskPii({ scope: 'all' })}
                 >
-                  전체페이지
+                  {t('canvas.maskAllPages')}
                 </button>
               </span>
             </>
           ) : null}
           {tool === 'symbol' ? (
             <>
-              <span className="mode-bar-group" role="group" aria-label="기호 종류">
+              <span className="mode-bar-group" role="group" aria-label={t('canvas.symbolKind')}>
                 {(
                   [
                     ['check', '✓'],
@@ -3221,14 +3381,14 @@ export function PageCanvas() {
                   </button>
                 ))}
               </span>
-              <span className="mode-bar-group mode-bar-colors" role="group" aria-label="기호 색상">
+              <span className="mode-bar-group mode-bar-colors" role="group" aria-label={t('canvas.symbolColor')}>
                 {SYMBOL_COLORS.map((color) => (
                   <button
                     key={color}
                     type="button"
                     className={`mode-color-dot${annotColor.toLowerCase() === color ? ' active' : ''}`}
                     style={{ background: color }}
-                    title={`색상 ${color}`}
+                    title={t('canvas.colorSwatch', { color })}
                     aria-label={color}
                     aria-pressed={annotColor.toLowerCase() === color}
                     onClick={() => pickAnnotColor(color)}
@@ -3237,8 +3397,8 @@ export function PageCanvas() {
                 <input
                   type="color"
                   className={`mode-color-picker${!(SYMBOL_COLORS as readonly string[]).includes(annotColor.toLowerCase()) ? ' active' : ''}`}
-                  title={`원하는 색상 선택 (${annotColor})`}
-                  aria-label="기호 색상 직접 선택"
+                  title={t('canvas.pickColor', { color: annotColor })}
+                  aria-label={t('canvas.symbolColor')}
                   value={hexValue(annotColor, '#111827')}
                   onChange={(event) => pickAnnotColor(event.target.value)}
                 />
@@ -3246,14 +3406,14 @@ export function PageCanvas() {
             </>
           ) : null}
           {tool === 'highlight' ? (
-            <span className="mode-bar-group mode-bar-colors" role="group" aria-label="형광펜 색상">
+            <span className="mode-bar-group mode-bar-colors" role="group" aria-label={t('canvas.highlightColor')}>
               {HIGHLIGHT_COLORS.map((color) => (
                 <button
                   key={color}
                   type="button"
                   className={`mode-color-dot${highlightColor.toLowerCase() === color ? ' active' : ''}`}
                   style={{ background: color }}
-                  title={`색상 ${color}`}
+                  title={t('canvas.colorSwatch', { color })}
                   aria-label={color}
                   aria-pressed={highlightColor.toLowerCase() === color}
                   onClick={() => pickHighlightColor(color)}
@@ -3262,8 +3422,8 @@ export function PageCanvas() {
               <input
                 type="color"
                 className={`mode-color-picker${!(HIGHLIGHT_COLORS as readonly string[]).includes(highlightColor.toLowerCase()) ? ' active' : ''}`}
-                title={`원하는 형광펜 색상 선택 (${highlightColor})`}
-                aria-label="형광펜 색상 직접 선택"
+                title={t('canvas.pickColor', { color: highlightColor })}
+                aria-label={t('canvas.highlightColor')}
                 value={hexValue(highlightColor, '#fde047')}
                 onChange={(event) => pickHighlightColor(event.target.value)}
               />
@@ -3271,12 +3431,12 @@ export function PageCanvas() {
           ) : null}
           {tool === 'shape' ? (
             <>
-              <span className="mode-bar-group" role="group" aria-label="도형 종류">
+              <span className="mode-bar-group" role="group" aria-label={t('canvas.shapeKind')}>
                 {(
                   [
-                    ['rect', '사각형'],
-                    ['arrow', '화살표'],
-                    ['line', '직선']
+                    ['rect', t('shape.rect')],
+                    ['arrow', t('shape.arrow')],
+                    ['line', t('shape.line')]
                   ] as Array<[Exclude<ShapeKind, 'highlight'>, string]>
                 ).map(([kind, label]) => (
                   <button
@@ -3290,14 +3450,14 @@ export function PageCanvas() {
                   </button>
                 ))}
               </span>
-              <span className="mode-bar-group mode-bar-colors" role="group" aria-label="도형 색상">
+              <span className="mode-bar-group mode-bar-colors" role="group" aria-label={t('canvas.shapeColor')}>
                 {SHAPE_COLORS.map((color) => (
                   <button
                     key={color}
                     type="button"
                     className={`mode-color-dot${annotColor.toLowerCase() === color ? ' active' : ''}`}
                     style={{ background: color }}
-                    title={`색상 ${color}`}
+                    title={t('canvas.colorSwatch', { color })}
                     aria-label={color}
                     aria-pressed={annotColor.toLowerCase() === color}
                     onClick={() => pickAnnotColor(color)}
@@ -3306,13 +3466,13 @@ export function PageCanvas() {
                 <input
                   type="color"
                   className={`mode-color-picker${!(SHAPE_COLORS as readonly string[]).includes(annotColor.toLowerCase()) ? ' active' : ''}`}
-                  title={`원하는 도형 색상 선택 (${annotColor})`}
-                  aria-label="도형 색상 직접 선택"
+                  title={t('canvas.pickColor', { color: annotColor })}
+                  aria-label={t('canvas.shapeColor')}
                   value={hexValue(annotColor, '#dc2626')}
                   onChange={(event) => pickAnnotColor(event.target.value)}
                 />
               </span>
-              <span className="mode-bar-group" role="group" aria-label="선 두께">
+              <span className="mode-bar-group" role="group" aria-label={t('canvas.strokeWidth')}>
                 {STROKE_WIDTHS.map((w) => (
                   <button
                     key={w}
@@ -3339,23 +3499,23 @@ export function PageCanvas() {
                 void useStore.getState().cropPage(page.id, box)
               }}
             >
-              자르기 적용 <kbd>Enter</kbd>
+              {t('canvas.applyCrop')} <kbd>Enter</kbd>
             </button>
           ) : null}
-          <button type="button" title="선택으로 돌아가기 (Esc)" onClick={() => useStore.getState().setTool('select')}>
-            나가기 <kbd>Esc</kbd>
+          <button type="button" title={t('canvas.exitModeTitle')} onClick={() => useStore.getState().setTool('select')}>
+            {t('canvas.exitMode')} <kbd>Esc</kbd>
           </button>
         </div>
       ) : selectedAnnotOverlay ? (
         <div className="mode-bar" role="status">
           <strong>
             {selectedAnnotOverlay.type === 'symbol'
-              ? '기호'
+              ? t('canvas.mode.symbol.label')
               : selectedAnnotOverlay.kind === 'highlight'
-                ? '형광펜'
-                : '도형'}
+                ? t('shape.highlight')
+                : t('canvas.mode.shape.label')}
           </strong>
-          <span className="mode-bar-group mode-bar-colors" role="group" aria-label="색상 변경">
+          <span className="mode-bar-group mode-bar-colors" role="group" aria-label={t('canvas.changeColor')}>
             {(selectedAnnotOverlay.type === 'symbol'
               ? SYMBOL_COLORS
               : selectedAnnotOverlay.kind === 'highlight'
@@ -3367,7 +3527,7 @@ export function PageCanvas() {
                 type="button"
                 className={`mode-color-dot${selectedAnnotOverlay.color.toLowerCase() === color ? ' active' : ''}`}
                 style={{ background: color }}
-                title={`색상 ${color}`}
+                title={t('canvas.colorSwatch', { color })}
                 aria-label={color}
                 onClick={() =>
                   selectedAnnotOverlay.type === 'shape' && selectedAnnotOverlay.kind === 'highlight'
@@ -3379,8 +3539,8 @@ export function PageCanvas() {
             <input
               type="color"
               className="mode-color-picker"
-              title={`원하는 색상 선택 (${selectedAnnotOverlay.color})`}
-              aria-label="색상 직접 선택"
+              title={t('canvas.pickColor', { color: selectedAnnotOverlay.color })}
+              aria-label={t('canvas.changeColor')}
               value={hexValue(selectedAnnotOverlay.color, '#111827')}
               onChange={(event) =>
                 selectedAnnotOverlay.type === 'shape' && selectedAnnotOverlay.kind === 'highlight'
@@ -3393,17 +3553,17 @@ export function PageCanvas() {
             type="button"
             onClick={() => useStore.getState().removeOverlay(page.id, selectedAnnotOverlay.id)}
           >
-            삭제
+            {t('common.delete')}
           </button>
         </div>
       ) : null}
       {tool !== 'sign' && page.ocrWords === undefined ? (
         <div className="hint">{ocrStatus}</div>
       ) : tool === 'redact' && page.ocrWords?.length === 0 ? (
-        <div className="hint">인식된 글자가 없습니다.</div>
+        <div className="hint">{t('canvas.noOcrText')}</div>
       ) : null}
       {tool === 'sign' && pendingSignature ? (
-        <div className="hint">붙인 뒤 모서리를 끌어 크기 조절 · Ctrl+C / Ctrl+V로 복제</div>
+        <div className="hint">{t('canvas.stampHint')}</div>
       ) : null}
     </>
   )
