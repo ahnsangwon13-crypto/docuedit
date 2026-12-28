@@ -481,7 +481,7 @@ function createWindow(): void {
     minHeight: MIN_WINDOW.height,
     title: 'DocuEdit',
     icon,
-    backgroundColor: '#202124',
+    backgroundColor: '#eef1f5',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
