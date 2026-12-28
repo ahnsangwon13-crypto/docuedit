@@ -42,7 +42,8 @@ export function forgetPdfPage(imageUrl: string): void {
 }
 
 export function pdfjsAsset(kind: 'cmaps' | 'standard_fonts' | 'wasm' | 'iccs'): string {
-  return `docuedit://pdfjs/${kind}/`
+  // The mobile web app has no Electron protocol and serves these next to the page.
+  return window.api ? `docuedit://pdfjs/${kind}/` : new URL(`${kind}/`, document.baseURI).toString()
 }
 
 export function pdfDocumentOptions(data: Uint8Array, password?: string) {

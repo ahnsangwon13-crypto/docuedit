@@ -1,0 +1,42 @@
+import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig, type Plugin } from 'vite'
+
+const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string }
+
+/** Adds the manifest, icons and service worker, which lists the built files it keeps for offline use. */
+function appShell(): Plugin {
+  const out = resolve(__dirname, 'dist')
+  return {
+    name: 'app-shell',
+    apply: 'build',
+    closeBundle() {
+      cpSync(resolve(__dirname, 'static'), out, { recursive: true })
+      // The .wasm.js cores already contain these.
+      for (const name of readdirSync(resolve(out, 'tesseract'))) {
+        if (name.endsWith('.wasm')) rmSync(resolve(out, 'tesseract', name))
+      }
+      const assets = readdirSync(resolve(out, 'assets')).map((name) => `./assets/${name}`)
+      const precache = ['./', './manifest.webmanifest', './icon-192.png', './pdf.worker.min.mjs', ...assets]
+      const worker = resolve(out, 'sw.js')
+      writeFileSync(
+        worker,
+        readFileSync(worker, 'utf8')
+          .replace('__VERSION__', `${version}-${Date.now().toString(36)}`)
+          .replace('__PRECACHE__', JSON.stringify(precache))
+      )
+    }
+  }
+}
+
+export default defineConfig({
+  root: __dirname,
+  base: './',
+  // pdf.js data and the recognition engine are shared with the desktop app.
+  publicDir: resolve(__dirname, '../src/renderer/public'),
+  plugins: [react(), appShell()],
+  build: { outDir: 'dist', emptyOutDir: true, target: ['es2022', 'safari16.4', 'chrome109'] },
+  server: { port: 5173, strictPort: true, fs: { allow: [resolve(__dirname, '..')] } },
+  preview: { port: 5173, strictPort: true }
+})
