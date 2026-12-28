@@ -4,7 +4,7 @@ import { isPdfFile, streamPdfPages } from '../../src/renderer/src/lib/files'
 import { canvasToJpegUrl, loadImage, rotateBox, rotateImageUrl } from '../../src/renderer/src/lib/images'
 import { recognizePage, setOcrProgressHandler } from '../../src/renderer/src/lib/ocr'
 import { forgetPdfPage, registerRotatedPage } from '../../src/renderer/src/lib/pdfSource'
-import { makePiiMaskOverlays, visibleWords } from '../../src/renderer/src/lib/piiMask'
+import { makePiiMaskOverlays } from '../../src/renderer/src/lib/piiMask'
 import { forgetThumbnail } from '../../src/renderer/src/lib/thumbs'
 import type { EraseOverlay, PageItem, PiiKind } from '../../src/renderer/src/types'
 
@@ -26,7 +26,8 @@ interface State {
   history: PageItem[][]
   openFiles: (files: File[]) => Promise<void>
   goTo: (index: number) => void
-  addMask: (box: { x: number; y: number; width: number; height: number }) => void
+  /** Adds what one finger stroke covered, given in page coordinates. */
+  addStroke: (points: [number, number][], size: number) => void
   removeMask: (id: string) => void
   autoMask: (kinds: PiiKind[]) => Promise<void>
   rotate: () => Promise<void>
@@ -129,10 +130,26 @@ export const useApp = create<State>((set, get) => {
 
     goTo: (index) => set({ index: Math.max(0, Math.min(index, get().pages.length - 1)) }),
 
-    addMask: (box) => {
+    addStroke: (points, size) => {
       const page = get().pages[get().index]
-      if (!page) return
-      const mask: EraseOverlay = { id: crypto.randomUUID(), type: 'erase', ...box, color: '#111111', mask: true }
+      if (!page || points.length < 2) return
+      const xs = points.map(([x]) => x)
+      const ys = points.map(([, y]) => y)
+      const x = Math.min(...xs) - size / 2
+      const y = Math.min(...ys) - size / 2
+      const width = Math.max(...xs) + size / 2 - x
+      const height = Math.max(...ys) + size / 2 - y
+      const mask: EraseOverlay = {
+        id: crypto.randomUUID(),
+        type: 'erase',
+        x,
+        y,
+        width,
+        height,
+        color: '#111111',
+        mask: true,
+        stroke: { points: points.map(([px, py]) => [(px - x) / width, (py - y) / height]), size }
+      }
       commit(patchPage(page.id, (item) => ({ ...item, overlays: [...item.overlays, mask] })))
     },
 
@@ -162,7 +179,11 @@ export const useApp = create<State>((set, get) => {
               unread += 1
             }
           }
-          const masks = makePiiMaskOverlays(visibleWords(ready), kinds, ready.width, ready.height)
+          // A half-rubbed number is still masked in full; only numbers already boxed are skipped.
+          const boxed = ready.overlays.filter((o) => o.type === 'erase' && !o.stroke)
+          const masks = makePiiMaskOverlays(ready.ocrWords ?? [], kinds, ready.width, ready.height).filter(
+            (m) => !boxed.some((o) => o.x <= m.x + 1 && o.y <= m.y + 1 && o.x + o.width >= m.x + m.width - 1 && o.y + o.height >= m.y + m.height - 1)
+          )
           found += masks.length
           next.push(masks.length ? { ...ready, overlays: [...ready.overlays, ...masks] } : ready)
         }
@@ -195,7 +216,12 @@ export const useApp = create<State>((set, get) => {
             imageUrl: turned.url,
             width: item.height,
             height: item.width,
-            overlays: item.overlays.map((o) => ({ ...o, ...rotateBox(o, item.width, item.height, 'right') })),
+            overlays: item.overlays.map((o) => {
+              const turnedBox = { ...o, ...rotateBox(o, item.width, item.height, 'right') }
+              if (turnedBox.type !== 'erase' || !turnedBox.stroke) return turnedBox
+              const { points, size } = turnedBox.stroke
+              return { ...turnedBox, stroke: { size, points: points.map(([u, v]): [number, number] => [1 - v, u]) } }
+            }),
             // Read again when needed: words found sideways are not usable.
             ocrWords: undefined,
             ocrText: undefined,

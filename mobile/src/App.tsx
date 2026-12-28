@@ -3,6 +3,13 @@ import { PageView } from './PageView'
 import { AutoMaskSheet, PagesSheet, PasswordSheet, SaveSheet, Sheet } from './Sheets'
 import { useApp } from './store'
 
+/** Brush widths in page units; the thinnest still covers one line of ordinary text. */
+const BRUSHES: [string, number][] = [
+  ['얇게', 26],
+  ['보통', 42],
+  ['굵게', 84]
+]
+
 type Open = 'auto' | 'pages' | 'save' | 'leave' | null
 
 const icon = (d: string): ReactNode => (
@@ -23,6 +30,7 @@ export default function App() {
   const { pages, index, busy, toast, history, openFiles, rotate, undo, reset, setToast } = useApp()
   const [open, setOpen] = useState<Open>(null)
   const [masking, setMasking] = useState(false)
+  const [brush, setBrush] = useState(BRUSHES[1][1])
   const filePicker = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
   const close = useCallback(() => setOpen(null), [])
@@ -72,12 +80,20 @@ export default function App() {
             </button>
           </header>
 
-          <PageView page={page} masking={masking} />
+          <PageView page={page} masking={masking} brush={brush} />
 
           {masking ? (
             <div className="mask-bar">
-              <p>가릴 곳을 문지르세요. 두 손가락으로 확대합니다.</p>
-              <div>
+              <p>손가락으로 문질러 칠하세요. 두 손가락으로 확대합니다.</p>
+              <div className="brushes" role="group" aria-label="붓 굵기">
+                {BRUSHES.map(([label, size]) => (
+                  <button key={size} type="button" className="brush" aria-pressed={brush === size} onClick={() => setBrush(size)}>
+                    <i style={{ height: 4 + size / 7 }} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="mask-actions">
                 <button type="button" className="secondary" onClick={() => setOpen('auto')}>
                   자동으로 찾기
                 </button>

@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import type { PageItem } from '../../src/renderer/src/types'
+import type { Overlay, PageItem } from '../../src/renderer/src/types'
 import { useApp } from './store'
 
 const MAX_ZOOM = 6
 const TAP_SLOP = 8
-const MIN_MASK = 8
 
 interface View {
   zoom: number
@@ -22,14 +21,45 @@ interface Box extends Point {
 
 const HOME: View = { zoom: 1, x: 0, y: 0 }
 
-/** One finger draws a mask (masking) or moves/swipes; two fingers always zoom. */
-export function PageView({ page, masking }: { page: PageItem; masking: boolean }) {
-  const { index, goTo, addMask, removeMask } = useApp()
+/** What a rubbed mask covers, filling the box it is placed in. */
+export function StrokeShape({ overlay }: { overlay: Overlay }) {
+  if (overlay.type !== 'erase' || !overlay.stroke) return null
+  const { width, height, stroke } = overlay
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+      <polyline points={stroke.points.map(([u, v]) => `${u * width},${v * height}`).join(' ')} strokeWidth={stroke.size} />
+    </svg>
+  )
+}
+
+function touches(overlay: Overlay, at: Point, slack: number): boolean {
+  if (overlay.type === 'erase' && overlay.stroke) {
+    const { points, size } = overlay.stroke
+    const on = points.map(([u, v]) => ({ x: overlay.x + u * overlay.width, y: overlay.y + v * overlay.height }))
+    return on.some((b, i) => {
+      const a = on[Math.max(0, i - 1)]
+      const length = (b.x - a.x) ** 2 + (b.y - a.y) ** 2
+      const t = length ? Math.max(0, Math.min(1, ((at.x - a.x) * (b.x - a.x) + (at.y - a.y) * (b.y - a.y)) / length)) : 0
+      return Math.hypot(at.x - a.x - t * (b.x - a.x), at.y - a.y - t * (b.y - a.y)) <= size / 2 + slack
+    })
+  }
+  return (
+    at.x >= overlay.x - slack &&
+    at.x <= overlay.x + overlay.width + slack &&
+    at.y >= overlay.y - slack &&
+    at.y <= overlay.y + overlay.height + slack
+  )
+}
+
+/** One finger rubs a mask on (masking) or moves/swipes; two fingers always zoom. */
+export function PageView({ page, masking, brush }: { page: PageItem; masking: boolean; brush: number }) {
+  const { index, goTo, addStroke, removeMask } = useApp()
   const area = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [view, setView] = useState<View>(HOME)
-  const [draft, setDraft] = useState<Box | null>(null)
+  const [draft, setDraft] = useState<[number, number][]>([])
+  const drawn = useRef<[number, number][]>([])
   const [selected, setSelected] = useState<string | null>(null)
   const points = useRef(new Map<number, Point>())
   const gesture = useRef<{ start: Point; from: View; pinch?: { distance: number; mid: Point }; moved: boolean; multi: boolean } | null>(null)
@@ -44,8 +74,13 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
   useEffect(() => {
     setView(HOME)
     setSelected(null)
-    setDraft(null)
+    clearDraft()
   }, [page.id, page.imageUrl])
+
+  function clearDraft(): void {
+    drawn.current = []
+    setDraft([])
+  }
 
   const fit = Math.min((size.width - 24) / page.width, (size.height - 24) / page.height)
   const width = Math.max(0, page.width * fit)
@@ -80,7 +115,7 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     points.current.set(event.pointerId, point)
     if (points.current.size === 1) gesture.current = { start: point, from: view, moved: false, multi: false }
     else if (points.current.size === 2 && gesture.current) {
-      setDraft(null)
+      clearDraft()
       gesture.current = { ...gesture.current, from: view, pinch: pinchOf(), multi: true }
     }
   }
@@ -112,9 +147,19 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     if (!g.moved && Math.hypot(dx, dy) < TAP_SLOP) return
     g.moved = true
     if (masking) {
-      const a = toPage(g.start)
-      const b = toPage(point)
-      setDraft({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) })
+      if (!drawn.current.length) {
+        setSelected(null)
+        const first = toPage(g.start)
+        drawn.current.push([first.x, first.y])
+      }
+      // Fast rubbing moves far between frames; the in-between positions keep the line on the finger's path.
+      const between = event.nativeEvent.getCoalescedEvents?.() ?? []
+      for (const step of between.length ? between : [event.nativeEvent]) {
+        const at = toPage({ x: step.clientX, y: step.clientY })
+        const last = drawn.current[drawn.current.length - 1]
+        if (Math.hypot(at.x - last[0], at.y - last[1]) >= 1.5) drawn.current.push([at.x, at.y])
+      }
+      setDraft([...drawn.current])
     } else if (view.zoom > 1) setView(clampView({ zoom: g.from.zoom, x: g.from.x + dx, y: g.from.y + dy }))
   }
 
@@ -124,18 +169,17 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     if (points.current.size > 0 || !g) return
     gesture.current = null
     if (g.multi || event.type === 'pointercancel') {
-      setDraft(null)
+      clearDraft()
       return
     }
     const dx = event.clientX - g.start.x
     if (!g.moved) {
       const at = toPage(g.start)
-      const hit = [...page.overlays].reverse().find((o) => at.x >= o.x && at.x <= o.x + o.width && at.y >= o.y && at.y <= o.y + o.height)
+      const hit = [...page.overlays].reverse().find((o) => touches(o, at, 8 / (fit * view.zoom)))
       setSelected(hit ? hit.id : null)
     } else if (masking) {
-      if (draft && draft.width >= MIN_MASK && draft.height >= MIN_MASK) addMask(draft)
-      setDraft(null)
-      setSelected(null)
+      addStroke(drawn.current, brush)
+      clearDraft()
     } else if (g.from.zoom === 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(event.clientY - g.start.y) * 1.4) {
       goTo(index + (dx < 0 ? 1 : -1))
     }
@@ -157,7 +201,8 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
       >
         <img src={page.imageUrl} alt={`${index + 1}쪽`} draggable={false} />
         {page.overlays.map((overlay) => (
-          <div key={overlay.id} className={overlay.id === selected ? 'mask selected' : 'mask'} style={place(overlay)}>
+          <div key={overlay.id} className={`mask${overlay.type === 'erase' && overlay.stroke ? ' rubbed' : ''}${overlay.id === selected ? ' selected' : ''}`} style={place(overlay)}>
+            <StrokeShape overlay={overlay} />
             {overlay.id === selected ? (
               <button
                 type="button"
@@ -173,7 +218,11 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
             ) : null}
           </div>
         ))}
-        {draft ? <div className="mask draft" style={place(draft)} /> : null}
+        {draft.length > 1 ? (
+          <svg className="rubbing" viewBox={`0 0 ${page.width} ${page.height}`} preserveAspectRatio="none" aria-hidden="true">
+            <polyline points={draft.map((p) => p.join(',')).join(' ')} strokeWidth={brush} />
+          </svg>
+        ) : null}
       </div>
     </div>
   )

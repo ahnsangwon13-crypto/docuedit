@@ -86,15 +86,28 @@ try {
   await shot('4-masked')
 
   // Draw by finger, tap to select, remove.
-  await touch('touchStart', [120, 420])
-  for (let i = 1; i <= 8; i += 1) await touch('touchMove', [120 + i * 14, 420 + i * 4])
+  // Rub back and forth, like scratching something out.
+  const rub = async (rows) => {
+    await touch('touchStart', [120, rows[0]])
+    for (const [r, y] of rows.entries()) for (let i = 1; i <= 8; i += 1) await touch('touchMove', [r % 2 ? 232 - i * 14 : 120 + i * 14, y])
+  }
+  await rub([430, 440, 450])
+  await sleep(150)
+  await shot('5-rubbing')
+  report(await app.evaluate(`Boolean(document.querySelector('.rubbing polyline'))`), 'paint follows the finger before it lifts')
   await touch('touchEnd')
   await sleep(300)
-  report((await masks()) === 4, 'finger drawing adds a mask')
-  await tapAt(170, 435)
+  report((await masks()) === 4, 'rubbing adds one mask')
+  await tapAt(170, 440)
   await shot('5-selected')
   await tap('가림 해제')
   report((await masks()) === 3, 'tapping a mask can remove it')
+
+  await tap('얇게')
+  await rub([500])
+  await touch('touchEnd')
+  await sleep(300)
+  report((await masks()) === 4, 'thin brush adds a mask')
 
   // Two fingers zoom without drawing.
   await touch('touchStart', [170, 400], [220, 400])
@@ -102,7 +115,7 @@ try {
   await touch('touchEnd')
   await sleep(300)
   const zoom = await app.evaluate(`new DOMMatrix(getComputedStyle(document.querySelector('.page-sheet')).transform).a`)
-  report(zoom > 2 && (await masks()) === 3, 'pinch zooms and does not draw', zoom.toFixed(1))
+  report(zoom > 2 && (await masks()) === 4, 'pinch zooms and does not draw', zoom.toFixed(1))
   await tap('완료')
 
   await tap('페이지')
