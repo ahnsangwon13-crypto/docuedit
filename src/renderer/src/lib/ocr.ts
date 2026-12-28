@@ -8,6 +8,12 @@ import { rgbaToGray, type GrayImage } from './ocrImage'
 let worker: Worker | null = null
 let loading: Promise<Worker> | null = null
 let workerError: Error | null = null
+let packedData = true
+
+/** Android's packaging unpacks .gz files and drops the extension, so the app there has plain language data. */
+export function useUnpackedOcrData(): void {
+  packedData = false
+}
 
 const INIT_TIMEOUT_MS = 90_000
 const RECOGNIZE_TIMEOUT_MS = 120_000
@@ -86,7 +92,7 @@ async function getWorker(): Promise<Worker> {
             corePath: tessDir,
             langPath: tessDir.replace(/\/$/, ''),
             cacheMethod: 'none',
-            gzip: true,
+            gzip: packedData,
             workerBlobURL: false,
             legacyCore: false,
             legacyLang: false,

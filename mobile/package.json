@@ -1,0 +1,17 @@
+{
+  "name": "docuedit-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "DocuEdit for phones. The web part is built with the root project's tools.",
+  "scripts": {
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/app": "9.0.3",
+    "@capacitor/core": "9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1"
+  }
+}

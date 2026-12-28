@@ -6,6 +6,7 @@ import { formatMb } from '../../src/renderer/src/lib/export'
 import { cancelPdfPassword, getPasswordPromptState, submitPdfPassword, subscribePasswordPrompt } from '../../src/renderer/src/lib/passwordPrompt'
 import { useThumbnail } from '../../src/renderer/src/lib/thumbs'
 import type { PageItem, PiiKind } from '../../src/renderer/src/types'
+import { canShare, save, share } from './deliver'
 import { useApp, type SavedPdf } from './store'
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -181,17 +182,14 @@ export function SaveSheet({ onClose }: { onClose: () => void }) {
   const [saved, setSaved] = useState<SavedPdf | null>(null)
   const masks = pages.reduce((sum, page) => sum + page.overlays.length, 0)
 
-  const download = (file: File): void => {
-    const url = URL.createObjectURL(file)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = file.name
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  }
+  const keep = (file: File): void =>
+    void save(file).then(
+      (stored) => stored && setToast('휴대폰에 저장했습니다.'),
+      () => setToast('저장하지 못했습니다. 남은 저장 공간을 확인해 주세요.')
+    )
   // Sharing has to start from a tap, so the finished file waits here for one.
   if (saved) {
-    const canShare = Boolean(navigator.canShare?.({ files: [saved.file] }))
+    const shareable = canShare(saved.file)
     return (
       <Sheet title="PDF를 만들었습니다" onClose={onClose}>
         <p className="result">
@@ -204,20 +202,18 @@ export function SaveSheet({ onClose }: { onClose: () => void }) {
         {saved.withinLimit ? null : (
           <p className="warning">고른 크기까지 줄이지 못했습니다. 가장 작게 만든 파일입니다.</p>
         )}
-        {canShare ? (
+        {shareable ? (
           <button
             type="button"
             className="primary"
             onClick={() =>
-              void navigator.share({ files: [saved.file] }).catch((error: unknown) => {
-                if ((error as { name?: string })?.name !== 'AbortError') setToast('공유하지 못했습니다. 휴대폰에 저장해 주세요.')
-              })
+              void share(saved.file).catch(() => setToast('보내지 못했습니다. 휴대폰에 저장해 주세요.'))
             }
           >
             보내기
           </button>
         ) : null}
-        <button type="button" className={canShare ? 'secondary' : 'primary'} onClick={() => download(saved.file)}>
+        <button type="button" className={shareable ? 'secondary' : 'primary'} onClick={() => keep(saved.file)}>
           휴대폰에 저장
         </button>
       </Sheet>

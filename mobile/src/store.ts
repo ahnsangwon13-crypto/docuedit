@@ -7,6 +7,7 @@ import { forgetPdfPage, registerRotatedPage } from '../../src/renderer/src/lib/p
 import { makePiiMaskOverlays } from '../../src/renderer/src/lib/piiMask'
 import { forgetThumbnail } from '../../src/renderer/src/lib/thumbs'
 import type { EraseOverlay, OcrWord, PageItem, PiiKind } from '../../src/renderer/src/types'
+import { forgetFiles } from './deliver'
 import { snapStroke, strokeBox, type Box, type Stroke } from './snap'
 
 /** A4's long edge in page units (PDF points x 2), so photos come out as normal-sized pages. */
@@ -332,6 +333,7 @@ export const useApp = create<State>((set, get) => {
     reset: () => {
       const { pages, history } = get()
       set({ pages: [], history: [], index: 0, toast: null })
+      forgetFiles()
       release([...pages, ...history.flat()])
     },
 

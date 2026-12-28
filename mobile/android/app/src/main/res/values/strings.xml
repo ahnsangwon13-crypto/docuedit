@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">DocuEdit</string>
+    <string name="title_activity_main">DocuEdit</string>
+    <string name="package_name">com.docuedit.app</string>
+    <string name="custom_url_scheme">com.docuedit.app</string>
+</resources>

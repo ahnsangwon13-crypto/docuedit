@@ -1,0 +1,8 @@
+{
+  "appId": "com.docuedit.app",
+  "appName": "DocuEdit",
+  "webDir": "dist",
+  "plugins": {
+    "SystemBars": { "style": "LIGHT", "initialViewportFitValueHint": "cover" }
+  }
+}

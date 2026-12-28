@@ -47,13 +47,18 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
   useLayoutEffect(() => {
     const el = area.current
     if (!el) return
-    const observer = new ResizeObserver(() => setSize({ width: el.clientWidth, height: el.clientHeight }))
+    const measure = (): void => setSize({ width: el.clientWidth, height: el.clientHeight })
+    // Measured at once: coming back from the camera, the observer's first call can be late and the page stays blank.
+    measure()
+    const observer = new ResizeObserver(measure)
     observer.observe(el)
+    document.addEventListener('visibilitychange', measure)
     // Otherwise the browser treats a quick rub as a fling and swallows the next tap, such as Undo.
     const still = (event: TouchEvent): void => event.preventDefault()
     el.addEventListener('touchmove', still, { passive: false })
     return () => {
       observer.disconnect()
+      document.removeEventListener('visibilitychange', measure)
       el.removeEventListener('touchmove', still)
     }
   }, [])

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { App as Phone } from '@capacitor/app'
+import { cancelPdfPassword, getPasswordPromptState } from '../../src/renderer/src/lib/passwordPrompt'
+import { isApp } from './deliver'
 import { PageView } from './PageView'
 import { AutoMaskSheet, PagesSheet, PasswordSheet, SaveSheet, Sheet } from './Sheets'
 import { useApp } from './store'
@@ -43,6 +46,22 @@ export default function App() {
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [pages.length])
+
+  // Android's back button steps out one level at a time instead of dropping the work.
+  const back = useRef<() => void>(() => undefined)
+  back.current = () => {
+    if (getPasswordPromptState()) cancelPdfPassword()
+    else if (busy) return
+    else if (open) setOpen(null)
+    else if (masking) setMasking(false)
+    else if (pages.length) setOpen('leave')
+    else void Phone.exitApp()
+  }
+  useEffect(() => {
+    if (!isApp) return
+    const listener = Phone.addListener('backButton', () => back.current())
+    return () => void listener.then((handle) => handle.remove())
+  }, [])
 
   const picked = (event: React.ChangeEvent<HTMLInputElement>): void => {
     const files = [...(event.target.files ?? [])]
