@@ -78,6 +78,8 @@ function hitWord(word: OcrWord, path: Stroke, reach: number): Hit | null {
     first = 0
     last = chars.length - 1
   }
+  // Brushing the colon of a label is not a wish to mask it.
+  if (!/[\p{L}\p{N}]/u.test(chars.slice(first, last + 1).join(''))) return null
   // Glyph positions are estimates, so reach a little past them inside a word.
   const slack = unit * 0.16
   return {

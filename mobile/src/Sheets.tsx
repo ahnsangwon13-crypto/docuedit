@@ -46,6 +46,7 @@ export function Thumb({ page }: { page: PageItem }) {
       {page.overlays.map((o) => (
         <i
           key={o.id}
+          className={o.type === 'erase' && o.color === '#ffffff' ? 'white' : undefined}
           style={{
             left: `${(o.x / page.width) * 100}%`,
             top: `${(o.y / page.height) * 100}%`,

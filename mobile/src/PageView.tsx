@@ -49,7 +49,13 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     if (!el) return
     const observer = new ResizeObserver(() => setSize({ width: el.clientWidth, height: el.clientHeight }))
     observer.observe(el)
-    return () => observer.disconnect()
+    // Otherwise the browser treats a quick rub as a fling and swallows the next tap, such as Undo.
+    const still = (event: TouchEvent): void => event.preventDefault()
+    el.addEventListener('touchmove', still, { passive: false })
+    return () => {
+      observer.disconnect()
+      el.removeEventListener('touchmove', still)
+    }
   }, [])
   useEffect(() => {
     setView(HOME)
@@ -186,7 +192,7 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
       >
         <img src={page.imageUrl} alt={`${index + 1}쪽`} draggable={false} />
         {page.overlays.map((overlay) => (
-          <div key={overlay.id} className={`mask${overlay.id === selected ? ' selected' : ''}`} style={place(overlay)}>
+          <div key={overlay.id} className={`mask${overlay.type === 'erase' && overlay.color === '#ffffff' ? ' white' : ''}${overlay.id === selected ? ' selected' : ''}`} style={place(overlay)}>
             {overlay.id === selected ? (
               <button
                 type="button"

@@ -211,6 +211,16 @@ button:disabled {
   stroke-linejoin: round;
 }
 
+/* Only on screen, so white masks can be found on white paper; the saved file has no outline. */
+.mask.white {
+  background: #fff;
+  outline: 1px dashed #8b95a1;
+}
+
+.thumb i.white {
+  background: #fff;
+}
+
 .mask.selected {
   outline: 2px solid var(--brand);
 }
@@ -260,6 +270,47 @@ button:disabled {
   font-size: 15px;
   text-align: center;
   color: var(--ink-2);
+}
+
+.colors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 10px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+
+.colors button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  border-radius: 11px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.colors button[aria-pressed="true"] {
+  color: var(--ink);
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(25 31 40 / 14%);
+}
+
+.colors i {
+  width: 20px;
+  height: 14px;
+  border: 1px solid #8b95a1;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.colors i.black {
+  border-color: #111;
+  background: #111;
 }
 
 .mask-actions {
@@ -473,7 +524,7 @@ form .warning {
 }
 
 .status:popover-open {
-  inset: auto 0 calc(124px + env(safe-area-inset-bottom));
+  inset: auto 0 calc(186px + env(safe-area-inset-bottom));
   width: auto;
   display: grid;
   justify-items: center;

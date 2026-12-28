@@ -20,7 +20,7 @@ const ICONS = {
 }
 
 export default function App() {
-  const { pages, index, busy, toast, history, openFiles, rotate, undo, reset, setToast } = useApp()
+  const { pages, index, busy, toast, history, maskColor, setMaskColor, openFiles, rotate, undo, reset, setToast } = useApp()
   const [open, setOpen] = useState<Open>(null)
   const [masking, setMasking] = useState(false)
   const filePicker = useRef<HTMLInputElement>(null)
@@ -77,6 +77,16 @@ export default function App() {
           {masking ? (
             <div className="mask-bar">
               <p>가릴 글자를 문지르세요. 두 손가락으로 확대합니다.</p>
+              <div className="colors" role="group" aria-label="가리는 색">
+                <button type="button" aria-pressed={maskColor === '#111111'} onClick={() => setMaskColor('#111111')}>
+                  <i className="black" />
+                  검정
+                </button>
+                <button type="button" aria-pressed={maskColor === '#ffffff'} onClick={() => setMaskColor('#ffffff')}>
+                  <i />
+                  흰색
+                </button>
+              </div>
               <div className="mask-actions">
                 <button type="button" className="secondary" onClick={() => setOpen('auto')}>
                   자동으로 찾기

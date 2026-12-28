@@ -19,7 +19,20 @@ export interface SavedPdf {
   withinLimit: boolean
 }
 
+export type MaskColor = '#111111' | '#ffffff'
+const COLOR_KEY = 'docuedit.mobile.maskColor'
+
+function savedColor(): MaskColor {
+  try {
+    return localStorage.getItem(COLOR_KEY) === '#ffffff' ? '#ffffff' : '#111111'
+  } catch {
+    return '#111111'
+  }
+}
+
 interface State {
+  maskColor: MaskColor
+  setMaskColor: (color: MaskColor) => void
   pages: PageItem[]
   index: number
   busy: string | null
@@ -59,7 +72,7 @@ function readWords(page: PageItem): { words?: OcrWord[]; done: Promise<OcrWord[]
   return reading
 }
 
-const maskOf = (box: Box): EraseOverlay => ({ id: crypto.randomUUID(), type: 'erase', ...box, color: '#111111', mask: true })
+const maskOf = (box: Box, color: string): EraseOverlay => ({ id: crypto.randomUUID(), type: 'erase', ...box, color, mask: true })
 
 async function photoToPage(file: File): Promise<PageItem> {
   const source = URL.createObjectURL(file)
@@ -128,6 +141,16 @@ export const useApp = create<State>((set, get) => {
     toast: null,
     history: [],
     settling: [],
+    maskColor: savedColor(),
+
+    setMaskColor: (maskColor) => {
+      set({ maskColor })
+      try {
+        localStorage.setItem(COLOR_KEY, maskColor)
+      } catch {
+        /* storage unavailable */
+      }
+    },
 
     openFiles: async (files) => {
       if (!files.length || get().busy) return
@@ -162,8 +185,9 @@ export const useApp = create<State>((set, get) => {
     rub: async (points) => {
       const page = get().pages[get().index]
       if (!page || points.length < 2) return
+      const color = get().maskColor
       const put = (boxes: Box[]): string[] => {
-        const masks = boxes.map(maskOf)
+        const masks = boxes.map((box) => maskOf(box, color))
         if (get().pages.some((item) => item.id === page.id)) {
           commit(patchPage(page.id, (item) => ({ ...item, overlays: [...item.overlays, ...masks] })))
         }
@@ -188,7 +212,7 @@ export const useApp = create<State>((set, get) => {
       set({
         pages: patchPage(page.id, (item) => ({
           ...item,
-          overlays: item.overlays.flatMap((o) => (o.id === rough ? boxes.map(maskOf) : [o]))
+          overlays: item.overlays.flatMap((o) => (o.id === rough ? boxes.map((box) => maskOf(box, color)) : [o]))
         }))
       })
     },
@@ -215,7 +239,7 @@ export const useApp = create<State>((set, get) => {
             return []
           })
           // A partly masked number is still masked in full; only numbers already covered are skipped.
-          const masks = makePiiMaskOverlays(words, kinds, page.width, page.height).filter(
+          const masks = makePiiMaskOverlays(words, kinds, page.width, page.height, get().maskColor).filter(
             (m) => !page.overlays.some((o) => o.x <= m.x + 1 && o.y <= m.y + 1 && o.x + o.width >= m.x + m.width - 1 && o.y + o.height >= m.y + m.height - 1)
           )
           found += masks.length
