@@ -2,14 +2,22 @@ appId: com.docuedit.app
 productName: DocuEdit
 executableName: DocuEdit
 copyright: "Copyright © 2026 Sang-won Ahn"
+compression: maximum
+electronLanguages:
+  - ko
+  - en-US
 directories:
   output: release
 files:
   - out/**/*
+  - '!out/renderer/tesseract/**'
+  - '!out/renderer/cmaps/**'
+  - '!out/renderer/standard_fonts/**'
+  - '!out/renderer/wasm/**'
+  - '!out/renderer/iccs/**'
+  - '!node_modules/**'
   - package.json
 asar: true
-asarUnpack:
-  - '**/tesseract/**'
 extraResources:
   - from: resources/icon.ico
     to: icon.ico

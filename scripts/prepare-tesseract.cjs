@@ -15,13 +15,19 @@ function copy(from, name) {
 }
 
 copy(join(root, 'node_modules', 'tesseract.js', 'dist', 'worker.min.js'), 'worker.min.js')
-for (const name of [
+// ocr.ts runs with OEM=1 (LSTM only, legacyCore: false), so only the LSTM + SIMD-LSTM cores are needed.
+for (const unused of [
   'tesseract-core.wasm.js',
   'tesseract-core-simd.wasm.js',
+  'tesseract-core.wasm',
+  'tesseract-core-simd.wasm'
+]) {
+  const stale = join(dest, unused)
+  if (existsSync(stale)) unlinkSync(stale)
+}
+for (const name of [
   'tesseract-core-lstm.wasm.js',
   'tesseract-core-simd-lstm.wasm.js',
-  'tesseract-core.wasm',
-  'tesseract-core-simd.wasm',
   'tesseract-core-lstm.wasm',
   'tesseract-core-simd-lstm.wasm'
 ]) {
