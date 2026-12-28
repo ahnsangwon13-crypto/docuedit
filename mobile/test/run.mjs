@@ -10,11 +10,13 @@ import { preview } from 'vite'
 import { connect, sleep } from '../../scripts/fontmatch-test/cdp.mjs'
 
 const [pdf, photo] = process.argv.slice(2, 4).map((p) => resolve(p))
+// Set MOBILE_URL to check a deployed copy instead of the local build.
+const site = process.env.MOBILE_URL ?? 'http://localhost:5173/'
 const shots = process.argv[4] ?? join(tmpdir(), 'docuedit-mobile')
 mkdirSync(shots, { recursive: true })
 const server = await preview({ configFile: join(dirname(fileURLToPath(import.meta.url)), '..', 'vite.config.ts') })
 const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(existsSync)
-const child = spawn(edge, ['--headless=new', '--remote-debugging-port=9378', '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'de-mobile-'))}`, 'http://localhost:5173/'], { stdio: 'ignore' })
+const child = spawn(edge, ['--headless=new', '--remote-debugging-port=9378', '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'de-mobile-'))}`, site], { stdio: 'ignore' })
 let failed = 0
 const report = (ok, name, detail = '') => {
   if (!ok) failed += 1
@@ -25,7 +27,7 @@ try {
   const outside = []
   const errors = []
   app.on((m) => {
-    if (m.method === 'Network.requestWillBeSent' && !/^(http:\/\/localhost:5173\/|blob:|data:)/.test(m.params.request.url)) outside.push(m.params.request.url)
+    if (m.method === 'Network.requestWillBeSent' && !m.params.request.url.startsWith(site) && !/^(blob|data):/.test(m.params.request.url)) outside.push(m.params.request.url)
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)
     if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errors.push(`${m.params.entry.text} ${m.params.entry.url ?? ''}`)
   })

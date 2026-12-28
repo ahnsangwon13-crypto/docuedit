@@ -4,7 +4,7 @@ export async function connect(port = Number(process.env.FONTMATCH_PORT) || 9334)
   for (let i = 0; i < 60 && !target; i += 1) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
-      target = list.find((t) => t.type === 'page' && /index\.html|localhost:5173/.test(t.url))
+      target = list.find((t) => t.type === 'page' && /index\.html|localhost:5173|pages\.dev/.test(t.url))
     } catch {
       /* not up yet */
     }
