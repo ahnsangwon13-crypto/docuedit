@@ -47,7 +47,7 @@ import { pagesToDocx } from './lib/wordExport'
 import { joinWords, sortReadingOrder } from './lib/ocrSelect'
 import { redactPlan } from './lib/redact'
 import { scheduleRecoverySave } from './lib/recovery'
-import { makePiiMaskOverlays, wordsInsideRects } from './lib/piiMask'
+import { makePiiMaskOverlays, visibleWords, wordsInsideRects } from './lib/piiMask'
 import { findHits, type SearchHit } from './lib/search'
 import { OCR_REVISION } from './lib/placeNames'
 import { lastFontFamily, measureTextWidth, overlayBaseline, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from './lib/textMetrics'
@@ -1378,7 +1378,7 @@ export const useStore = create<AppState>((set, get) => {
         set({ toast: '이 페이지에 복사할 인식 글자가 없습니다.' })
         return ''
       }
-      const text = joinWords(sortReadingOrder(ready.ocrWords))
+      const text = joinWords(sortReadingOrder(visibleWords(ready)))
       if (!text.trim()) {
         set({ toast: '이 페이지에 복사할 인식 글자가 없습니다.' })
         return ''

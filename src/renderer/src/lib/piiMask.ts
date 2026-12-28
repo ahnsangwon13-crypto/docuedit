@@ -1,4 +1,4 @@
-import type { EraseOverlay, OcrWord, PiiKind } from '../types'
+import type { EraseOverlay, OcrWord, PageItem, PiiKind } from '../types'
 import { sameLine, sortReadingOrder } from './ocrSelect'
 
 export interface MaskBox {
@@ -52,10 +52,27 @@ function unionBoxes(boxes: MaskBox[]): MaskBox {
   return { x: left, y: top, width: Math.max(2, right - left), height: Math.max(2, bottom - top) }
 }
 
+/** Rough glyph width in em. Hangul is about twice as wide as a digit, so counting characters misplaces the box. */
+function textEm(text: string): number {
+  let em = 0
+  for (const ch of text) {
+    if (/[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af\uff00-\uff60]/.test(ch)) em += 0.92
+    else if (/[.,:;'"|!()[\]\s·-]/.test(ch)) em += 0.34
+    else em += 0.55
+  }
+  return em
+}
+
 function subWordBox(word: OcrWord, startIndex: number, matchLen: number): MaskBox {
-  const totalLen = Math.max(1, word.text.length)
-  const startRatio = Math.max(0, Math.min(1, startIndex / totalLen))
-  const widthRatio = Math.max(0.05, Math.min(1 - startRatio, matchLen / totalLen))
+  const total = Math.max(0.1, textEm(word.text))
+  const before = textEm(word.text.slice(0, startIndex))
+  const matched = textEm(word.text.slice(startIndex, startIndex + matchLen))
+  // Fonts differ, so reach a third of a digit past the estimate on sides that touch other characters.
+  const slack = 0.18
+  const from = startIndex > 0 ? Math.max(0, before - slack) : 0
+  const to = startIndex + matchLen < word.text.length ? Math.min(total, before + matched + slack) : total
+  const startRatio = Math.min(1, from / total)
+  const widthRatio = Math.max(0.05, Math.min(1 - startRatio, (to - from) / total))
   return {
     x: word.x + word.width * startRatio,
     y: word.y,
@@ -493,19 +510,29 @@ export function makePiiMaskOverlays(
 }
 
 /**
- * Returns OCR words whose center falls inside any of the given mask rectangles.
- * Used to strip masked text from `ocrWords` so redacted values cannot be copied, searched, or exported.
+ * True when a rectangle hides at least about one digit of the word. The whole word counts as hidden,
+ * because "주민등록번호:950718-1110117" is one word with only its last seven digits covered.
  */
-export function wordsInsideRects(
-  words: OcrWord[],
-  rects: { x: number; y: number; width: number; height: number }[]
-): OcrWord[] {
+export function wordHiddenBy(word: OcrWord, rect: MaskBox): boolean {
+  const overlapX = Math.min(word.x + word.width, rect.x + rect.width) - Math.max(word.x, rect.x)
+  const overlapY = Math.min(word.y + word.height, rect.y + rect.height) - Math.max(word.y, rect.y)
+  if (overlapX <= 0 || overlapY <= 0) return false
+  return overlapY >= word.height * 0.35 && overlapX >= Math.min(word.width * 0.35, word.height * 0.4)
+}
+
+/** Used to strip masked text from `ocrWords` so redacted values cannot be copied, searched, or exported. */
+export function wordsInsideRects(words: OcrWord[], rects: MaskBox[]): OcrWord[] {
   if (!words.length || !rects.length) return []
-  return words.filter((w) => {
-    const cx = w.x + w.width / 2
-    const cy = w.y + w.height / 2
-    return rects.some(
-      (r) => cx >= r.x && cx <= r.x + r.width && cy >= r.y && cy <= r.y + r.height
-    )
-  })
+  return words.filter((word) => rects.some((rect) => wordHiddenBy(word, rect)))
+}
+
+/**
+ * The page's recognized words without the ones under a mask right now. Copy and search read these, so a
+ * mask that was moved, or placed before recognition finished, still hides its text.
+ */
+export function visibleWords(page: Pick<PageItem, 'ocrWords' | 'overlays'>): OcrWord[] {
+  const words = page.ocrWords ?? []
+  const masks = page.overlays.filter((overlay) => overlay.type === 'erase' && overlay.mask)
+  if (!masks.length) return words
+  return words.filter((word) => !masks.some((mask) => wordHiddenBy(word, mask)))
 }

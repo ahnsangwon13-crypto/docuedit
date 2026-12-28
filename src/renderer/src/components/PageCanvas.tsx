@@ -5,6 +5,7 @@ import { formatPageNumberText } from '../lib/export'
 import { prepareRedact, redactPlan } from '../lib/redact'
 import { loadImage } from '../lib/images'
 import { recognizeRegion } from '../lib/ocr'
+import { visibleWords } from '../lib/piiMask'
 import { pdfPageSource, renderPdfPageAt } from '../lib/pdfSource'
 import { joinWords, mergeLineRects, sameLine, selectionFromDrag, sortReadingOrder, wordAtPoint, wordsForSelection } from '../lib/ocrSelect'
 import { t as translate, useT } from '../lib/i18n'
@@ -1059,7 +1060,10 @@ export function PageCanvas() {
   sessionRef.current = session
   selRef.current = sel
 
-  const words = useMemo(() => sortReadingOrder(page?.ocrWords ?? []), [page?.ocrWords])
+  const words = useMemo(
+    () => (page ? sortReadingOrder(visibleWords(page)) : []),
+    [page?.ocrWords, page?.overlays]
+  )
   const wordsRef = useRef(words)
   wordsRef.current = words
   const selectedWords = useMemo(() => (sel ? wordsForSelection(words, sel) : []), [sel, words])
@@ -1931,7 +1935,8 @@ export function PageCanvas() {
         const targetPageId = current.id
         setRegionResult(null)
         useStore.getState().setToast(translate('canvas.regionOcrScanning'))
-        void recognizeRegion(current.imageUrl, { width: current.width, height: current.height }, box).then((text) => {
+        const masks = current.overlays.filter((overlay) => overlay.type === 'erase' && overlay.mask)
+        void recognizeRegion(current.imageUrl, { width: current.width, height: current.height }, box, masks).then((text) => {
           if (regionOcrNonce.current !== req || pageRef.current?.id !== targetPageId || toolRef.current !== 'regionOcr') {
             return
           }

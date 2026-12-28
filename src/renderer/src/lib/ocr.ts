@@ -325,7 +325,8 @@ export async function recognizePage(
 export async function recognizeRegion(
   imageUrl: string,
   pageSize: { width: number; height: number },
-  box: { x: number; y: number; width: number; height: number }
+  box: { x: number; y: number; width: number; height: number },
+  masks: { x: number; y: number; width: number; height: number }[] = []
 ): Promise<string> {
   const image = await loadImage(imageUrl)
   const sx = image.naturalWidth / Math.max(1, pageSize.width)
@@ -352,6 +353,15 @@ export async function recognizeRegion(
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(image, cx, cy, cw, ch, pad, pad, outW, outH)
+  // Masked areas are blanked so their text cannot be read back from the original image.
+  for (const mask of masks) {
+    ctx.fillRect(
+      pad + ((mask.x * sx - cx) * outW) / cw,
+      pad + ((mask.y * sy - cy) * outH) / ch,
+      (mask.width * sx * outW) / cw,
+      (mask.height * sy * outH) / ch
+    )
+  }
 
   const recognize = window.api?.recognizeWindows
   if (recognize) {

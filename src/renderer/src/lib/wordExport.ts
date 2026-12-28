@@ -1,6 +1,7 @@
 import { AlignmentType, Document, ImageRun, Packer, PageBreak, Paragraph, TextRun } from 'docx'
 import type { EraseOverlay, OcrWord, PageItem, TextOverlay } from '../types'
 import { sameLine } from './ocrSelect'
+import { wordHiddenBy } from './piiMask'
 
 const POINTS_PER_PAGE_UNIT = 0.5
 const IMAGE_FALLBACK_MAX_EDGE = 1600
@@ -69,6 +70,7 @@ function toPointSize(heightOrFontSize: number): number {
  */
 export function isWordMaskedByErase(word: OcrWord, erases: EraseOverlay[]): boolean {
   if (erases.length === 0) return false
+  if (erases.some((erase) => erase.mask && wordHiddenBy(word, erase))) return true
   const cx = word.x + word.width / 2
   const cy = word.y + word.height / 2
   const wRight = word.x + word.width

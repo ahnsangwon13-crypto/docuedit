@@ -1,4 +1,5 @@
 import type { OcrWord, PageItem } from '../types'
+import { visibleWords } from './piiMask'
 
 export interface SearchHit {
   id: string
@@ -21,7 +22,7 @@ export function findHits(pages: PageItem[], query: string): SearchHit[] {
 
   const hits: SearchHit[] = []
   for (const page of pages) {
-    const ocrWords = page.ocrWords ?? []
+    const ocrWords = visibleWords(page)
     const items = [
       ...ocrWords,
       ...page.overlays

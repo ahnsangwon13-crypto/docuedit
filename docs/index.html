@@ -37,7 +37,7 @@
       crossorigin
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
     />
-    <link rel="stylesheet" href="./styles.css?v=4.1.2" />
+    <link rel="stylesheet" href="./styles.css?v=4.1.3" />
   </head>
   <body>
     <header class="nav">
@@ -47,6 +47,8 @@
           <span class="wordmark">Docu<span>Edit</span></span>
         </a>
         <nav class="nav-links" aria-label="주요 메뉴">
+          <a href="./hide-resident-number">주민번호 가리기</a>
+          <a href="./compress-pdf">PDF 용량 줄이기</a>
           <a href="#features">주요 기능</a>
           <a href="#privacy">보안</a>
           <a href="#install">설치 안내</a>
@@ -96,7 +98,7 @@
             <a class="btn btn-ghost btn-lg" href="#install">설치 방법 보기</a>
           </div>
           <p class="hero-meta">
-            최신 버전 <strong class="js-version">v4.1.2</strong>
+            최신 버전 <strong class="js-version">v4.1.3</strong>
             <span class="sep" aria-hidden="true">·</span>
             Microsoft Store 공식 배포
             <span class="sep" aria-hidden="true">·</span>
@@ -137,9 +139,9 @@
                   <path d="M9 17h4" />
                 </svg>
               </div>
-              <h3>수정해도 원본 그대로, 원하는 용량과 암호로</h3>
+              <h3>원하는 용량과 암호로</h3>
               <p>
-                글자나 서명·주석을 올린 PDF 페이지도 원본 벡터를 유지한 채 저장합니다. 2·5·10·20MB 목표 용량 압축, 비밀번호 암호화·해제, 페이지 분할까지 한 번에 처리합니다.
+                서명이나 주석을 올린 PDF 페이지도 원본 화질을 유지한 채 저장합니다. 2·5·10·20MB 목표 용량 압축, AES-256 비밀번호 설정·해제, 페이지 분할까지 한 번에 처리합니다.
               </p>
             </article>
             <article class="pillar">
@@ -194,6 +196,11 @@
             </div>
           </div>
 
+          <div class="guide-links">
+            <a class="guide-link" href="./hide-resident-number"><strong>주민등록번호 가리기</strong><span>자동으로 찾아 가리고, 저장한 파일에서 글자까지 제거합니다.</span></a>
+            <a class="guide-link" href="./compress-pdf"><strong>PDF 용량 줄이기</strong><span>2·5·10·20MB 중 첨부 제한에 맞는 크기를 고르세요.</span></a>
+          </div>
+
           <div class="mini-grid">
             <div class="mini-item">
               <h4>스캔 보정 · 원근 펴기</h4>
@@ -244,10 +251,10 @@
             Microsoft Store를 사용할 수 없는 PC라면
             <a
               class="js-download"
-              href="https://github.com/ahnsangwon13-crypto/docuedit/releases/download/v4.1.2/DocuEdit.Setup.4.1.2.exe"
+              href="https://github.com/ahnsangwon13-crypto/docuedit/releases/download/v4.1.3/DocuEdit.Setup.4.1.3.exe"
               style="color: var(--brand); font-weight: 600; text-decoration: underline;"
             >직접 설치 파일(.exe) 내려받기</a>
-            (<span class="js-size">177 MB</span>)
+            (<span class="js-size">110 MB</span>)
           </p>
         </div>
       </section>
@@ -277,7 +284,7 @@
             target="_blank"
             rel="noopener noreferrer"
           >
-            Microsoft Store에서 무료 다운로드 (<span class="js-version">v4.1.2</span>)
+            Microsoft Store에서 무료 다운로드 (<span class="js-version">v4.1.3</span>)
           </a>
         </div>
       </section>
@@ -301,6 +308,6 @@
       </div>
     </footer>
 
-    <script src="./app.js?v=4.1.2"></script>
+    <script src="./app.js?v=4.1.3"></script>
   </body>
 </html>

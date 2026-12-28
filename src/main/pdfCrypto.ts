@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'crypto'
+import { createCipheriv, createHash, randomBytes } from 'crypto'
 import {
   PDFArray,
   PDFBool,
@@ -14,161 +14,80 @@ import {
   PDFString
 } from 'pdf-lib'
 
+// AES-256 encryption with the PDF 2.0 Standard Security Handler (ISO 32000-2, V=5 / R=6).
+// Opens in Acrobat X and later, Chrome, Edge, and macOS Preview.
+
 export const MAX_ENCRYPT_PDF_BYTES = 100 * 1024 * 1024
 export const MAX_PASSWORD_LENGTH = 128
 
-// PDF 1.7 Standard Security Handler padding string (ISO 32000-1 Table 28 / Algorithm 2)
-const PDF_PADDING = Uint8Array.from([
-  0x28, 0xbf, 0x4e, 0x5e, 0x4e, 0x75, 0x8a, 0x41,
-  0x64, 0x00, 0x4e, 0x56, 0xff, 0xfa, 0x01, 0x08,
-  0x2e, 0x2e, 0x00, 0xb6, 0xd0, 0x68, 0x3e, 0x80,
-  0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a
-])
-
-// Standard Security Handler V=2, R=3, 128-bit RC4
+/** The standard reads at most this many UTF-8 bytes of a password. */
+const MAX_PASSWORD_BYTES = 127
 // P = -4 (0xFFFFFFFC): print, copy, modify, annotations, form fill, accessibility allowed
-const KEY_LENGTH_BYTES = 16
 const PERMISSIONS_P = -4
+const EMPTY = Buffer.alloc(0)
 
-function md5(...parts: Uint8Array[]): Uint8Array {
-  const hash = createHash('md5')
-  for (const part of parts) {
-    hash.update(part)
-  }
-  return new Uint8Array(hash.digest())
+/** NFKC so Hangul typed on a Mac (decomposed) and on Windows (composed) gives the same password. */
+function passwordBytes(password: string): Buffer {
+  return Buffer.from(password.normalize('NFKC'), 'utf8').subarray(0, MAX_PASSWORD_BYTES)
 }
 
-// Pure-JS RC4 (KSA + PRGA) — avoids OpenSSL 3.x ERR_OSSL_EVP_UNSUPPORTED for legacy RC4
-function rc4(key: Uint8Array, data: Uint8Array): Uint8Array {
-  const s = new Uint8Array(256)
-  for (let i = 0; i < 256; i++) s[i] = i
-
-  let j = 0
-  const keyLen = key.length
-  for (let i = 0; i < 256; i++) {
-    j = (j + s[i] + key[i % keyLen]) & 0xff
-    const tmp = s[i]
-    s[i] = s[j]
-    s[j] = tmp
-  }
-
-  const out = new Uint8Array(data.length)
-  let i = 0
-  j = 0
-  for (let k = 0; k < data.length; k++) {
-    i = (i + 1) & 0xff
-    j = (j + s[i]) & 0xff
-    const tmp = s[i]
-    s[i] = s[j]
-    s[j] = tmp
-    out[k] = data[k] ^ s[(s[i] + s[j]) & 0xff]
-  }
-  return out
+function aesCbcNoPadding(key: Buffer, iv: Buffer, data: Buffer): Buffer {
+  const cipher = createCipheriv(key.length === 16 ? 'aes-128-cbc' : 'aes-256-cbc', key, iv)
+  cipher.setAutoPadding(false)
+  return Buffer.concat([cipher.update(data), cipher.final()])
 }
 
-function passwordToBytes(password: string): Uint8Array {
-  // PDF R=3 uses single-byte encoding (PDFDocEncoding / Latin-1 for ASCII; UTF-8 fallback for multi-byte)
-  let asciiOrLatin1 = true
-  for (let i = 0; i < password.length; i++) {
-    if (password.charCodeAt(i) > 0xff) {
-      asciiOrLatin1 = false
-      break
-    }
+/** ISO 32000-2 Algorithm 2.B: the hardened password hash of revision 6. */
+function hashPassword(password: Buffer, salt: Buffer, userValue: Buffer): Buffer {
+  let k = createHash('sha256').update(password).update(salt).update(userValue).digest()
+  for (let round = 0; ; round += 1) {
+    const block = Buffer.concat([password, k, userValue])
+    const k1 = Buffer.concat(Array.from({ length: 64 }, () => block))
+    const e = aesCbcNoPadding(k.subarray(0, 16), k.subarray(16, 32), k1)
+    // 256 mod 3 is 1, so the 16-byte big-endian number mod 3 is the byte sum mod 3.
+    let sum = 0
+    for (let i = 0; i < 16; i += 1) sum += e[i]
+    k = createHash(['sha256', 'sha384', 'sha512'][sum % 3]).update(e).digest()
+    if (round >= 63 && e[e.length - 1] <= round - 31) break
   }
-  return asciiOrLatin1
-    ? Uint8Array.from(Buffer.from(password, 'latin1'))
-    : Uint8Array.from(Buffer.from(password, 'utf8'))
+  return k.subarray(0, 32)
 }
 
-function padPassword(password: string): Uint8Array {
-  const raw = passwordToBytes(password)
-  const out = new Uint8Array(32)
-  const copyLen = Math.min(raw.length, 32)
-  out.set(raw.subarray(0, copyLen), 0)
-  if (copyLen < 32) {
-    out.set(PDF_PADDING.subarray(0, 32 - copyLen), copyLen)
+/** Algorithms 8 and 9: the 48-byte check value (hash, two salts) and the wrapped file key. */
+function passwordEntry(password: Buffer, fileKey: Buffer, userValue: Buffer): { value: Buffer; wrappedKey: Buffer } {
+  const validationSalt = randomBytes(8)
+  const keySalt = randomBytes(8)
+  return {
+    value: Buffer.concat([hashPassword(password, validationSalt, userValue), validationSalt, keySalt]),
+    wrappedKey: aesCbcNoPadding(hashPassword(password, keySalt, userValue), Buffer.alloc(16), fileKey)
   }
-  return out
 }
 
-function toHex(bytes: Uint8Array): string {
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('hex')
+/** Algorithm 10: permissions, encrypted so they cannot be edited unnoticed. */
+function permissionsEntry(fileKey: Buffer): Buffer {
+  const perms = randomBytes(16)
+  perms.writeInt32LE(PERMISSIONS_P, 0)
+  perms.fill(0xff, 4, 8)
+  perms.write('Tadb', 8, 'latin1')
+  // One block with a zero IV is the same as the ECB mode the standard asks for.
+  return aesCbcNoPadding(fileKey, Buffer.alloc(16), perms)
 }
 
-function xorKey(key: Uint8Array, value: number): Uint8Array {
-  const derived = new Uint8Array(key.length)
-  for (let i = 0; i < key.length; i++) {
-    derived[i] = key[i] ^ value
-  }
-  return derived
+function encryptData(fileKey: Buffer, data: Uint8Array): Buffer {
+  const iv = randomBytes(16)
+  const cipher = createCipheriv('aes-256-cbc', fileKey, iv)
+  return Buffer.concat([iv, cipher.update(data), cipher.final()])
 }
 
-// PDF 1.7 Algorithm 3: Computing the encryption dictionary's O (owner password) value (R=3)
-function computeOValue(userPassword: string, ownerPassword: string): Uint8Array {
-  const paddedOwner = padPassword(ownerPassword || userPassword)
-  let key = md5(paddedOwner)
-  for (let i = 0; i < 50; i++) {
-    key = md5(key.subarray(0, KEY_LENGTH_BYTES))
-  }
-  const rc4Key = key.subarray(0, KEY_LENGTH_BYTES)
-
-  let o = rc4(rc4Key, padPassword(userPassword))
-  for (let i = 1; i <= 19; i++) {
-    o = rc4(xorKey(rc4Key, i), o)
-  }
-  return o
+function hex(bytes: Buffer): PDFHexString {
+  return PDFHexString.of(bytes.toString('hex'))
 }
 
-// PDF 1.7 Algorithm 2: Computing an encryption key (R=3, EncryptMetadata=true)
-function computeFileEncryptionKey(
-  userPassword: string,
-  oValue: Uint8Array,
-  permissions: number,
-  fileId: Uint8Array
-): Uint8Array {
-  const paddedUser = padPassword(userPassword)
-  const pBuf = Buffer.alloc(4)
-  pBuf.writeInt32LE(permissions, 0)
-  const pBytes = new Uint8Array(pBuf.buffer, pBuf.byteOffset, pBuf.byteLength)
-
-  let hash = md5(paddedUser, oValue, pBytes, fileId)
-  for (let i = 0; i < 50; i++) {
-    hash = md5(hash.subarray(0, KEY_LENGTH_BYTES))
-  }
-  return hash.subarray(0, KEY_LENGTH_BYTES)
-}
-
-// PDF 1.7 Algorithm 5: Computing the encryption dictionary's U (user password) value (R=3)
-function computeUValue(fileKey: Uint8Array, fileId: Uint8Array): Uint8Array {
-  let u = rc4(fileKey, md5(PDF_PADDING, fileId))
-  for (let i = 1; i <= 19; i++) {
-    u = rc4(xorKey(fileKey, i), u)
-  }
-  const out = new Uint8Array(32)
-  out.set(u, 0)
-  return out
-}
-
-// PDF 1.7 Algorithm 1: Per-object encryption key
-function computeObjectKey(fileKey: Uint8Array, objectNumber: number, generationNumber: number): Uint8Array {
-  const suffix = Uint8Array.from([
-    objectNumber & 0xff,
-    (objectNumber >> 8) & 0xff,
-    (objectNumber >> 16) & 0xff,
-    generationNumber & 0xff,
-    (generationNumber >> 8) & 0xff
-  ])
-  const digest = md5(fileKey, suffix)
-  const keyLen = Math.min(fileKey.length + 5, 16)
-  return digest.subarray(0, keyLen)
-}
-
-function encryptObjectTree(obj: PDFObject, objKey: Uint8Array, visited: WeakSet<PDFObject>): PDFObject {
+function encryptObjectTree(obj: PDFObject, fileKey: Buffer, visited: WeakSet<PDFObject>): PDFObject {
   if (obj instanceof PDFRef) return obj
 
   if (obj instanceof PDFString || obj instanceof PDFHexString) {
-    const encrypted = rc4(objKey, obj.asBytes())
-    return PDFHexString.of(toHex(encrypted))
+    return hex(encryptData(fileKey, obj.asBytes()))
   }
 
   if (visited.has(obj)) return obj
@@ -179,10 +98,8 @@ function encryptObjectTree(obj: PDFObject, objKey: Uint8Array, visited: WeakSet<
     for (let i = 0; i < len; i++) {
       const item = obj.get(i)
       if (!item || item instanceof PDFRef) continue
-      const next = encryptObjectTree(item, objKey, visited)
-      if (next !== item) {
-        obj.set(i, next)
-      }
+      const next = encryptObjectTree(item, fileKey, visited)
+      if (next !== item) obj.set(i, next)
     }
     return obj
   }
@@ -190,20 +107,18 @@ function encryptObjectTree(obj: PDFObject, objKey: Uint8Array, visited: WeakSet<
   if (obj instanceof PDFDict) {
     for (const [key, value] of obj.entries()) {
       if (!value || value instanceof PDFRef) continue
-      const next = encryptObjectTree(value, objKey, visited)
-      if (next !== value) {
-        obj.set(key, next)
-      }
+      const next = encryptObjectTree(value, fileKey, visited)
+      if (next !== value) obj.set(key, next)
     }
     return obj
   }
 
   if (obj instanceof PDFStream) {
     const rawContents = obj.getContents()
-    encryptObjectTree(obj.dict, objKey, visited)
-    const encryptedContents = rc4(objKey, rawContents)
-    obj.dict.set(PDFName.of('Length'), PDFNumber.of(encryptedContents.length))
-    return PDFRawStream.of(obj.dict, encryptedContents)
+    encryptObjectTree(obj.dict, fileKey, visited)
+    const encrypted = encryptData(fileKey, rawContents)
+    obj.dict.set(PDFName.of('Length'), PDFNumber.of(encrypted.length))
+    return PDFRawStream.of(obj.dict, encrypted)
   }
 
   return obj
@@ -235,38 +150,43 @@ export async function encryptPdfBuffer(
   const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false })
   await doc.flush()
 
-  const fileId = new Uint8Array(randomBytes(16))
-  const oValue = computeOValue(userPassword, effectiveOwner)
-  const fileKey = computeFileEncryptionKey(userPassword, oValue, PERMISSIONS_P, fileId)
-  const uValue = computeUValue(fileKey, fileId)
+  const fileKey = randomBytes(32)
+  const user = passwordEntry(passwordBytes(userPassword), fileKey, EMPTY)
+  const owner = passwordEntry(passwordBytes(effectiveOwner), fileKey, user.value)
+
+  // PDF 1.7 readers announce AES-256 support through this extension.
+  doc.catalog.set(
+    PDFName.of('Extensions'),
+    doc.context.obj({ ADBE: { BaseVersion: PDFName.of('1.7'), ExtensionLevel: 8 } })
+  )
 
   // Encrypt every indirect object currently in the document BEFORE registering /Encrypt
-  const indirectObjects = doc.context.enumerateIndirectObjects()
-  for (const [ref, obj] of indirectObjects) {
-    const objKey = computeObjectKey(fileKey, ref.objectNumber, ref.generationNumber)
-    const visited = new WeakSet<PDFObject>()
-    const next = encryptObjectTree(obj, objKey, visited)
-    if (next !== obj) {
-      doc.context.assign(ref, next)
-    }
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    const next = encryptObjectTree(obj, fileKey, new WeakSet<PDFObject>())
+    if (next !== obj) doc.context.assign(ref, next)
   }
 
   // Register unencrypted /Encrypt dictionary and /ID array in trailer
   const encryptDict = doc.context.obj({
     Filter: PDFName.of('Standard'),
-    V: PDFNumber.of(2),
-    R: PDFNumber.of(3),
-    Length: PDFNumber.of(KEY_LENGTH_BYTES * 8),
+    V: PDFNumber.of(5),
+    R: PDFNumber.of(6),
+    Length: PDFNumber.of(256),
+    CF: { StdCF: { CFM: PDFName.of('AESV3'), AuthEvent: PDFName.of('DocOpen'), Length: 32 } },
+    StmF: PDFName.of('StdCF'),
+    StrF: PDFName.of('StdCF'),
     P: PDFNumber.of(PERMISSIONS_P),
-    O: PDFHexString.of(toHex(oValue)),
-    U: PDFHexString.of(toHex(uValue)),
+    O: hex(owner.value),
+    U: hex(user.value),
+    OE: hex(owner.wrappedKey),
+    UE: hex(user.wrappedKey),
+    Perms: hex(permissionsEntry(fileKey)),
     EncryptMetadata: PDFBool.True
   })
-  const encryptRef = doc.context.register(encryptDict)
-  doc.context.trailerInfo.Encrypt = encryptRef
+  doc.context.trailerInfo.Encrypt = doc.context.register(encryptDict)
 
-  const idHex = toHex(fileId)
-  doc.context.trailerInfo.ID = doc.context.obj([PDFHexString.of(idHex), PDFHexString.of(idHex)])
+  const id = randomBytes(16)
+  doc.context.trailerInfo.ID = doc.context.obj([hex(id), hex(id)])
 
   return doc.save({
     useObjectStreams: false,

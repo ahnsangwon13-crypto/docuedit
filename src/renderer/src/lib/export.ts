@@ -17,6 +17,7 @@ import type {
   WatermarkConfig
 } from '../types'
 import { loadImage } from './images'
+import { isolatePages } from './pdfIsolate'
 import { pdfPageSource, type PdfSource } from './pdfSource'
 import { baselineOffset, fontStack, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from './textMetrics'
 
@@ -1031,6 +1032,9 @@ async function drawOverlaysOnPdfPage(
  * for both untouched and edited PDF-origin pages by drawing overlays directly onto copied PDF pages.
  * Falls back cleanly to full-page rasterization for image-origin pages, encrypted/unusual source PDFs,
  * or when the combined result exceeds the requested byte limit.
+ *
+ * Pages with a mask or erased text are always rasterized: a rectangle drawn over the original page
+ * leaves the covered text inside the file. scripts/redaction-test checks this.
  */
 async function tryHybridPdf(
   pages: PageItem[],
@@ -1041,7 +1045,9 @@ async function tryHybridPdf(
   if (!hasCopyable) return null
   try {
     const out = await PDFDocument.create()
-    const loaded = new Map<PdfSource, PDFDocument | null>()
+    const loaded = new Map<PdfSource, { doc: PDFDocument; uncertain: Set<number> } | null>()
+    const copyable = (page: PageItem): ReturnType<typeof pdfPageSource> =>
+      page.overlays.some((overlay) => overlay.type === 'erase') ? undefined : pdfPageSource(page.imageUrl)
     const imageCache = new Map<string, PDFImage>()
     for (let index = 0; index < pages.length; index += 1) {
       const page = pages[index]
@@ -1049,19 +1055,33 @@ async function tryHybridPdf(
       const hasEdits =
         page.overlays.length > 0 || Boolean(page.watermark?.text.trim()) || Boolean(pageNumberText)
 
-      const src = pdfPageSource(page.imageUrl)
+      const src = copyable(page)
       if (src) {
-        let srcDoc = loaded.get(src.source)
-        if (srcDoc === undefined) {
+        let entry = loaded.get(src.source)
+        if (entry === undefined) {
           try {
             const doc = await PDFDocument.load(src.source.data, { ignoreEncryption: true })
-            srcDoc = doc.isEncrypted ? null : doc
+            if (doc.isEncrypted) entry = null
+            else {
+              const kept = new Set<number>()
+              for (const item of pages) {
+                const other = copyable(item)
+                if (other?.source === src.source) kept.add(other.pageNumber - 1)
+              }
+              entry = { doc, uncertain: isolatePages(doc, kept) }
+            }
           } catch {
-            srcDoc = null
+            entry = null
           }
-          loaded.set(src.source, srcDoc)
+          loaded.set(src.source, entry)
         }
-        if (srcDoc && src.pageNumber >= 1 && src.pageNumber <= srcDoc.getPageCount()) {
+        const srcDoc = entry?.doc
+        if (
+          srcDoc &&
+          src.pageNumber >= 1 &&
+          src.pageNumber <= srcDoc.getPageCount() &&
+          !entry?.uncertain.has(src.pageNumber - 1)
+        ) {
           const [copied] = await out.copyPages(srcDoc, [src.pageNumber - 1])
           const currentRot = copied.getRotation().angle
           const nextRot = currentRot + (src.rotation || 0)
@@ -1129,7 +1149,7 @@ async function maybeEncryptResult(
   }
   onProgress?.('PDF에 비밀번호를 설정하는 중')
   const encrypted = await api.encryptPdf(result.data, trimmed)
-  return asResult(encrypted, limitBytes)
+  return asResult(encrypted, limitBytes + 32 * 1024)
 }
 
 export async function pagesToPdf(
@@ -1137,7 +1157,8 @@ export async function pagesToPdf(
   onProgress?: (message: string) => void,
   opts?: PdfExportOptions
 ): Promise<PdfExportResult> {
-  const limitBytes = opts?.maxBytes ?? MAX_PDF_BYTES
+  // Encrypting adds a few bytes to every object, so leave room for it under the limit.
+  const limitBytes = (opts?.maxBytes ?? MAX_PDF_BYTES) - (opts?.password?.trim() ? 32 * 1024 : 0)
   const pageNumbers = opts?.pageNumbers
   const limitLabel = Number.isFinite(limitBytes) ? formatMb(limitBytes) : ''
   let smallest: PdfExportResult | null = null
