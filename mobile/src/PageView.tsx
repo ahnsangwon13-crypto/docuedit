@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Overlay, PageItem } from '../../src/renderer/src/types'
+import { RUB_WIDTH } from './snap'
 import { useApp } from './store'
 
 const MAX_ZOOM = 6
@@ -21,28 +22,7 @@ interface Box extends Point {
 
 const HOME: View = { zoom: 1, x: 0, y: 0 }
 
-/** What a rubbed mask covers, filling the box it is placed in. */
-export function StrokeShape({ overlay }: { overlay: Overlay }) {
-  if (overlay.type !== 'erase' || !overlay.stroke) return null
-  const { width, height, stroke } = overlay
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={stroke.points.map(([u, v]) => `${u * width},${v * height}`).join(' ')} strokeWidth={stroke.size} />
-    </svg>
-  )
-}
-
 function touches(overlay: Overlay, at: Point, slack: number): boolean {
-  if (overlay.type === 'erase' && overlay.stroke) {
-    const { points, size } = overlay.stroke
-    const on = points.map(([u, v]) => ({ x: overlay.x + u * overlay.width, y: overlay.y + v * overlay.height }))
-    return on.some((b, i) => {
-      const a = on[Math.max(0, i - 1)]
-      const length = (b.x - a.x) ** 2 + (b.y - a.y) ** 2
-      const t = length ? Math.max(0, Math.min(1, ((at.x - a.x) * (b.x - a.x) + (at.y - a.y) * (b.y - a.y)) / length)) : 0
-      return Math.hypot(at.x - a.x - t * (b.x - a.x), at.y - a.y - t * (b.y - a.y)) <= size / 2 + slack
-    })
-  }
   return (
     at.x >= overlay.x - slack &&
     at.x <= overlay.x + overlay.width + slack &&
@@ -52,8 +32,8 @@ function touches(overlay: Overlay, at: Point, slack: number): boolean {
 }
 
 /** One finger rubs a mask on (masking) or moves/swipes; two fingers always zoom. */
-export function PageView({ page, masking, brush }: { page: PageItem; masking: boolean; brush: number }) {
-  const { index, goTo, addStroke, removeMask } = useApp()
+export function PageView({ page, masking }: { page: PageItem; masking: boolean }) {
+  const { index, goTo, rub, prepare, settling, removeMask } = useApp()
   const area = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -76,6 +56,9 @@ export function PageView({ page, masking, brush }: { page: PageItem; masking: bo
     setSelected(null)
     clearDraft()
   }, [page.id, page.imageUrl])
+  useEffect(() => {
+    if (masking) prepare()
+  }, [masking, page.imageUrl, prepare])
 
   function clearDraft(): void {
     drawn.current = []
@@ -178,7 +161,7 @@ export function PageView({ page, masking, brush }: { page: PageItem; masking: bo
       const hit = [...page.overlays].reverse().find((o) => touches(o, at, 8 / (fit * view.zoom)))
       setSelected(hit ? hit.id : null)
     } else if (masking) {
-      addStroke(drawn.current, brush)
+      void rub(drawn.current)
       clearDraft()
     } else if (g.from.zoom === 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(event.clientY - g.start.y) * 1.4) {
       goTo(index + (dx < 0 ? 1 : -1))
@@ -192,6 +175,8 @@ export function PageView({ page, masking, brush }: { page: PageItem; masking: bo
     height: `${(box.height / page.height) * 100}%`
   })
 
+  const strokes = [...settling.filter((item) => item.pageId === page.id).map((item) => item.points), ...(draft.length > 1 ? [draft] : [])]
+
   return (
     <div className="page-area" ref={area} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
       <div
@@ -201,8 +186,7 @@ export function PageView({ page, masking, brush }: { page: PageItem; masking: bo
       >
         <img src={page.imageUrl} alt={`${index + 1}쪽`} draggable={false} />
         {page.overlays.map((overlay) => (
-          <div key={overlay.id} className={`mask${overlay.type === 'erase' && overlay.stroke ? ' rubbed' : ''}${overlay.id === selected ? ' selected' : ''}`} style={place(overlay)}>
-            <StrokeShape overlay={overlay} />
+          <div key={overlay.id} className={`mask${overlay.id === selected ? ' selected' : ''}`} style={place(overlay)}>
             {overlay.id === selected ? (
               <button
                 type="button"
@@ -218,9 +202,11 @@ export function PageView({ page, masking, brush }: { page: PageItem; masking: bo
             ) : null}
           </div>
         ))}
-        {draft.length > 1 ? (
+        {strokes.length ? (
           <svg className="rubbing" viewBox={`0 0 ${page.width} ${page.height}`} preserveAspectRatio="none" aria-hidden="true">
-            <polyline points={draft.map((p) => p.join(',')).join(' ')} strokeWidth={brush} />
+            {strokes.map((points, i) => (
+              <polyline key={i} points={points.map((p) => p.join(',')).join(' ')} strokeWidth={RUB_WIDTH} />
+            ))}
           </svg>
         ) : null}
       </div>

@@ -90,8 +90,6 @@ export interface EraseOverlay {
   color: string
   /** True for user-placed redaction/mask rectangles (selectable, movable, resizable). */
   mask?: boolean
-  /** A mask rubbed on with a finger (mobile). Points are 0..1 inside the box; size is the brush width in page units. */
-  stroke?: { points: [number, number][]; size: number }
 }
 
 export interface ShapeOverlay {

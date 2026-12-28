@@ -6,7 +6,6 @@ import { formatMb } from '../../src/renderer/src/lib/export'
 import { cancelPdfPassword, getPasswordPromptState, submitPdfPassword, subscribePasswordPrompt } from '../../src/renderer/src/lib/passwordPrompt'
 import { useThumbnail } from '../../src/renderer/src/lib/thumbs'
 import type { PageItem, PiiKind } from '../../src/renderer/src/types'
-import { StrokeShape } from './PageView'
 import { useApp, type SavedPdf } from './store'
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -47,16 +46,14 @@ export function Thumb({ page }: { page: PageItem }) {
       {page.overlays.map((o) => (
         <i
           key={o.id}
-          className={o.type === 'erase' && o.stroke ? 'rubbed' : undefined}
           style={{
             left: `${(o.x / page.width) * 100}%`,
             top: `${(o.y / page.height) * 100}%`,
             width: `${(o.width / page.width) * 100}%`,
             height: `${(o.height / page.height) * 100}%`
           }}
-        >
-          <StrokeShape overlay={o} />
-        </i>
+        
+        />
       ))}
     </span>
   )

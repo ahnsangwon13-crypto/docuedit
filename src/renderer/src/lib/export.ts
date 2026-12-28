@@ -349,21 +349,6 @@ export async function renderPageCanvas(
     const h = overlay.height * oy
 
     if (overlay.type === 'erase') {
-      if (overlay.stroke) {
-        ctx.save()
-        ctx.strokeStyle = overlay.color
-        ctx.lineWidth = overlay.stroke.size * ox
-        ctx.lineCap = 'round'
-        ctx.lineJoin = 'round'
-        ctx.beginPath()
-        overlay.stroke.points.forEach(([u, v], i) => {
-          if (i === 0) ctx.moveTo(x + u * w, y + v * h)
-          else ctx.lineTo(x + u * w, y + v * h)
-        })
-        ctx.stroke()
-        ctx.restore()
-        continue
-      }
       ctx.fillStyle = overlay.color || '#ffffff'
       const bleedX = overlay.mask ? 0 : 0.8 * ox
       const bleedY = overlay.mask ? 0 : 0.8 * oy

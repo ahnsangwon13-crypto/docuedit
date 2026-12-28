@@ -6,7 +6,8 @@ import { recognizePage, setOcrProgressHandler } from '../../src/renderer/src/lib
 import { forgetPdfPage, registerRotatedPage } from '../../src/renderer/src/lib/pdfSource'
 import { makePiiMaskOverlays } from '../../src/renderer/src/lib/piiMask'
 import { forgetThumbnail } from '../../src/renderer/src/lib/thumbs'
-import type { EraseOverlay, PageItem, PiiKind } from '../../src/renderer/src/types'
+import type { EraseOverlay, OcrWord, PageItem, PiiKind } from '../../src/renderer/src/types'
+import { snapStroke, strokeBox, type Box, type Stroke } from './snap'
 
 /** A4's long edge in page units (PDF points x 2), so photos come out as normal-sized pages. */
 const A4_LONG = 1684
@@ -26,8 +27,12 @@ interface State {
   history: PageItem[][]
   openFiles: (files: File[]) => Promise<void>
   goTo: (index: number) => void
-  /** Adds what one finger stroke covered, given in page coordinates. */
-  addStroke: (points: [number, number][], size: number) => void
+  /** Strokes being fitted to the text under them. */
+  settling: { id: string; pageId: string; points: Stroke }[]
+  /** Masks the text one finger stroke (in page coordinates) went over with straight boxes. */
+  rub: (points: Stroke) => Promise<void>
+  /** Starts reading the current page, so the first stroke does not have to wait. */
+  prepare: () => void
   removeMask: (id: string) => void
   autoMask: (kinds: PiiKind[]) => Promise<void>
   rotate: () => Promise<void>
@@ -38,6 +43,23 @@ interface State {
   reset: () => void
   setToast: (toast: string | null) => void
 }
+
+// Recognized words by page image: undo and page changes bring the same image back.
+const readings = new Map<string, { words?: OcrWord[]; done: Promise<OcrWord[]> }>()
+
+function readWords(page: PageItem): { words?: OcrWord[]; done: Promise<OcrWord[]> } {
+  if (page.ocrWords) return { words: page.ocrWords, done: Promise.resolve(page.ocrWords) }
+  const known = readings.get(page.imageUrl)
+  if (known) return known
+  const reading: { words?: OcrWord[]; done: Promise<OcrWord[]> } = {
+    done: recognizePage(page.imageUrl, { width: page.width, height: page.height }).then((read) => (reading.words = read.words))
+  }
+  readings.set(page.imageUrl, reading)
+  reading.done.catch(() => readings.delete(page.imageUrl))
+  return reading
+}
+
+const maskOf = (box: Box): EraseOverlay => ({ id: crypto.randomUUID(), type: 'erase', ...box, color: '#111111', mask: true })
 
 async function photoToPage(file: File): Promise<PageItem> {
   const source = URL.createObjectURL(file)
@@ -91,6 +113,7 @@ export const useApp = create<State>((set, get) => {
       if (kept.has(url)) continue
       forgetPdfPage(url)
       forgetThumbnail(url)
+      readings.delete(url)
       URL.revokeObjectURL(url)
     }
   }
@@ -104,6 +127,7 @@ export const useApp = create<State>((set, get) => {
     busy: null,
     toast: null,
     history: [],
+    settling: [],
 
     openFiles: async (files) => {
       if (!files.length || get().busy) return
@@ -130,27 +154,43 @@ export const useApp = create<State>((set, get) => {
 
     goTo: (index) => set({ index: Math.max(0, Math.min(index, get().pages.length - 1)) }),
 
-    addStroke: (points, size) => {
+    prepare: () => {
+      const page = get().pages[get().index]
+      if (page) void readWords(page).done.catch(() => undefined)
+    },
+
+    rub: async (points) => {
       const page = get().pages[get().index]
       if (!page || points.length < 2) return
-      const xs = points.map(([x]) => x)
-      const ys = points.map(([, y]) => y)
-      const x = Math.min(...xs) - size / 2
-      const y = Math.min(...ys) - size / 2
-      const width = Math.max(...xs) + size / 2 - x
-      const height = Math.max(...ys) + size / 2 - y
-      const mask: EraseOverlay = {
-        id: crypto.randomUUID(),
-        type: 'erase',
-        x,
-        y,
-        width,
-        height,
-        color: '#111111',
-        mask: true,
-        stroke: { points: points.map(([px, py]) => [(px - x) / width, (py - y) / height]), size }
+      const put = (boxes: Box[]): string[] => {
+        const masks = boxes.map(maskOf)
+        if (get().pages.some((item) => item.id === page.id)) {
+          commit(patchPage(page.id, (item) => ({ ...item, overlays: [...item.overlays, ...masks] })))
+        }
+        return masks.map((mask) => mask.id)
       }
-      commit(patchPage(page.id, (item) => ({ ...item, overlays: [...item.overlays, mask] })))
+      const reading = readWords(page)
+      if (reading.words) {
+        const id = crypto.randomUUID()
+        set({ settling: [...get().settling, { id, pageId: page.id, points }] })
+        const boxes = await snapStroke(page, points, reading.words).catch(() => [strokeBox(page, points)])
+        put(boxes)
+        set({ settling: get().settling.filter((item) => item.id !== id) })
+        return
+      }
+      // Not read yet: cover the rubbed area right away, then fit it to the text once it is known.
+      const [rough] = put([strokeBox(page, points)])
+      const words = await reading.done.catch(() => null)
+      if (!words) return
+      const boxes = await snapStroke(page, points, words).catch(() => null)
+      const current = get().pages.find((item) => item.id === page.id)
+      if (!boxes || current?.imageUrl !== page.imageUrl || !current.overlays.some((o) => o.id === rough)) return
+      set({
+        pages: patchPage(page.id, (item) => ({
+          ...item,
+          overlays: item.overlays.flatMap((o) => (o.id === rough ? boxes.map(maskOf) : [o]))
+        }))
+      })
     },
 
     removeMask: (id) => {
@@ -169,27 +209,20 @@ export const useApp = create<State>((set, get) => {
         for (const [i, page] of get().pages.entries()) {
           const where = total > 1 ? ` (${i + 1}/${total})` : ''
           set({ busy: `글자를 읽는 중${where}` })
-          let ready = page
-          if (!page.ocrWords) {
-            setOcrProgressHandler((message) => set({ busy: `${message}${where}` }))
-            try {
-              const read = await recognizePage(page.imageUrl, { width: page.width, height: page.height })
-              ready = { ...page, ocrWords: read.words, ocrText: read.text, ocrSource: read.source }
-            } catch {
-              unread += 1
-            }
-          }
-          // A half-rubbed number is still masked in full; only numbers already boxed are skipped.
-          const boxed = ready.overlays.filter((o) => o.type === 'erase' && !o.stroke)
-          const masks = makePiiMaskOverlays(ready.ocrWords ?? [], kinds, ready.width, ready.height).filter(
-            (m) => !boxed.some((o) => o.x <= m.x + 1 && o.y <= m.y + 1 && o.x + o.width >= m.x + m.width - 1 && o.y + o.height >= m.y + m.height - 1)
+          setOcrProgressHandler((message) => set({ busy: `${message}${where}` }))
+          const words = await readWords(page).done.catch(() => {
+            unread += 1
+            return []
+          })
+          // A partly masked number is still masked in full; only numbers already covered are skipped.
+          const masks = makePiiMaskOverlays(words, kinds, page.width, page.height).filter(
+            (m) => !page.overlays.some((o) => o.x <= m.x + 1 && o.y <= m.y + 1 && o.x + o.width >= m.x + m.width - 1 && o.y + o.height >= m.y + m.height - 1)
           )
           found += masks.length
-          next.push(masks.length ? { ...ready, overlays: [...ready.overlays, ...masks] } : ready)
+          next.push(masks.length ? { ...page, overlays: [...page.overlays, ...masks] } : page)
         }
         const first = next.findIndex((page, i) => page.overlays.length > get().pages[i].overlays.length)
         if (found) commit(next, first)
-        else set({ pages: next })
         set({
           toast: unread
             ? `${unread}쪽은 글자를 읽지 못했습니다. 직접 문질러 가려 주세요.`
@@ -216,12 +249,7 @@ export const useApp = create<State>((set, get) => {
             imageUrl: turned.url,
             width: item.height,
             height: item.width,
-            overlays: item.overlays.map((o) => {
-              const turnedBox = { ...o, ...rotateBox(o, item.width, item.height, 'right') }
-              if (turnedBox.type !== 'erase' || !turnedBox.stroke) return turnedBox
-              const { points, size } = turnedBox.stroke
-              return { ...turnedBox, stroke: { size, points: points.map(([u, v]): [number, number] => [1 - v, u]) } }
-            }),
+            overlays: item.overlays.map((o) => ({ ...o, ...rotateBox(o, item.width, item.height, 'right') })),
             // Read again when needed: words found sideways are not usable.
             ocrWords: undefined,
             ocrText: undefined,
@@ -261,6 +289,7 @@ export const useApp = create<State>((set, get) => {
     makePdf: async (name, maxBytes) => {
       if (get().busy) return null
       set({ busy: 'PDF를 만드는 중' })
+      while (get().settling.length) await new Promise((resolve) => setTimeout(resolve, 30))
       try {
         const result = await pagesToPdf(get().pages, (busy) => set({ busy }), { maxBytes })
         const clean = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\.pdf$/i, '').trim() || '서류'

@@ -86,28 +86,37 @@ try {
   await shot('4-masked')
 
   // Draw by finger, tap to select, remove.
-  // Rub back and forth, like scratching something out.
-  const rub = async (rows) => {
-    await touch('touchStart', [120, rows[0]])
-    for (const [r, y] of rows.entries()) for (let i = 1; i <= 8; i += 1) await touch('touchMove', [r % 2 ? 232 - i * 14 : 120 + i * 14, y])
+  // Rub unsteadily over text; what remains must be a straight box around that text only.
+  const rub = async (from, to, y) => {
+    await touch('touchStart', [from, y])
+    for (let pass = 0; pass < 3; pass += 1) {
+      for (let i = 1; i <= 8; i += 1) await touch('touchMove', [pass % 2 ? to - ((to - from) * i) / 8 : from + ((to - from) * i) / 8, y + ((i * 5 + pass * 3) % 7) - 3])
+    }
   }
-  await rub([430, 440, 450])
+  const boxes = () => app.evaluate(`[...document.querySelectorAll('.page-sheet .mask')].map((m) => { const r = m.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) })`)
+  await rub(84, 164, 354)
   await sleep(150)
   await shot('5-rubbing')
-  report(await app.evaluate(`Boolean(document.querySelector('.rubbing polyline'))`), 'paint follows the finger before it lifts')
+  report(await app.evaluate(`Boolean(document.querySelector('.rubbing polyline')) && document.querySelectorAll('.page-sheet .mask').length === 3`), 'rubbing only highlights until the finger lifts')
   await touch('touchEnd')
-  await sleep(300)
-  report((await masks()) === 4, 'rubbing adds one mask')
-  await tapAt(170, 440)
+  await until('snapped', `!document.querySelector('.rubbing')`)
+  const [auto, , , phone] = await boxes()
+  report((await masks()) === 4 && Math.abs(phone[3] - auto[3]) <= 4, 'rubbing a phone number leaves one line-high box', JSON.stringify({ auto, phone }))
+  await shot('5-snapped')
+  await rub(100, 200, 520)
+  await touch('touchEnd')
+  await until('blank area', `document.querySelectorAll('.page-sheet .mask').length === 5`)
+  report(true, 'rubbing where there is no text still covers it')
+  await sleep(400)
+  await tap('되돌리기')
+  report((await masks()) === 4, 'undo takes back only the last mask', await masks())
+  await tapAt(phone[0] + phone[2] / 2, phone[1] + phone[3] / 2)
   await shot('5-selected')
   await tap('가림 해제')
   report((await masks()) === 3, 'tapping a mask can remove it')
-
-  await tap('얇게')
-  await rub([500])
+  await rub(84, 164, 354)
   await touch('touchEnd')
-  await sleep(300)
-  report((await masks()) === 4, 'thin brush adds a mask')
+  await until('snapped again', `document.querySelectorAll('.page-sheet .mask').length === 4`)
 
   // Two fingers zoom without drawing.
   await touch('touchStart', [170, 400], [220, 400])
@@ -124,7 +133,14 @@ try {
   await tap('2쪽 보기')
   report((await masks()) === 3, 'photo page keeps its masks', await masks())
   await sleep(300)
+  await tap('가리기')
+  const name = await app.evaluate(`(() => { const r = document.querySelector('.page-sheet').getBoundingClientRect(); return [r.x + r.width * 0.09, r.x + r.width * 0.5, r.y + r.height * 0.4] })()`)
+  await rub(...name)
+  await touch('touchEnd')
+  await until('snapped on photo', `document.querySelectorAll('.page-sheet .mask').length > 3 && !document.querySelector('.rubbing')`)
   await shot('7-photo')
+  await tap('되돌리기')
+  await tap('완료')
   await tap('회전')
   await idle()
   const ratio = await app.evaluate(`(() => { const r = document.querySelector('.page-sheet').getBoundingClientRect(); return r.width / r.height })()`)

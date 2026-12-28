@@ -53,7 +53,7 @@ function unionBoxes(boxes: MaskBox[]): MaskBox {
 }
 
 /** Rough glyph width in em. Hangul is about twice as wide as a digit, so counting characters misplaces the box. */
-function textEm(text: string): number {
+export function textEm(text: string): number {
   let em = 0
   for (const ch of text) {
     if (/[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af\uff00-\uff60]/.test(ch)) em += 0.92
