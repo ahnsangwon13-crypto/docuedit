@@ -1,4 +1,5 @@
 import { loadImage } from '../../src/renderer/src/lib/images'
+import { fitMasksToInk } from '../../src/renderer/src/lib/maskFit'
 import { sameLine } from '../../src/renderer/src/lib/ocrSelect'
 import { textEm } from '../../src/renderer/src/lib/piiMask'
 import type { OcrWord, PageItem } from '../../src/renderer/src/types'
@@ -165,7 +166,7 @@ export async function snapStroke(page: PageItem, points: Stroke, words: OcrWord[
       const pad = Math.max(2, (bottom - top) * 0.1)
       return clampBox(page, Math.min(...line.map((hit) => hit.left)) - pad, top - pad, Math.max(...line.map((hit) => hit.right)) + pad, bottom + pad)
     })
-  if (!(await hasOtherInk(page, points, words, boxes))) return boxes
+  if (!(await hasOtherInk(page, points, words, boxes))) return fitMasksToInk(page.imageUrl, page.width, page.height, boxes)
 
   const whole = [...boxes, strokeBox(page, points)]
   return [
