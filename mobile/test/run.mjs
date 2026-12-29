@@ -85,6 +85,7 @@ try {
   }
   const masks = () => app.evaluate(`document.querySelectorAll('.page-sheet .mask').length`)
 
+  console.log('bundle', await app.evaluate(`document.querySelector('script[src*=index-]')?.src.split('/').pop()`))
   await until('home', `document.body.innerText.includes('서류 열기')`)
   await shot('1-home')
   await pick([pdf, photo])
