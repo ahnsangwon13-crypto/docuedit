@@ -37,6 +37,10 @@ try {
   const count = () => app.evaluate(`Number(document.querySelector('.count')?.textContent.split('/')[1] ?? 0)`)
   for (let i = 0; i < 100 && !(await app.evaluate(`Boolean(document.querySelector('[data-testid=files]'))`)); i += 1) await sleep(300)
   report(await app.evaluate('crossOriginIsolated'), 'page is isolated, so the Office engine may run')
+  // FLAKY=1 breaks the first request of every engine file, OFFLINE=1 all of them.
+  if (process.env.FLAKY || process.env.OFFLINE) {
+    await app.evaluate(`(() => { const real = window.fetch, seen = new Set(); window.fetch = (u, o) => { const k = String(u); if (k.includes('/engines/') && (${Boolean(process.env.OFFLINE)} || !seen.has(k))) { seen.add(k); return Promise.reject(new TypeError('Failed to fetch')) } return real(u, o) } })()`)
+  }
   let pages = 0
   for (const name of readdirSync(dir).filter((f) => /\.(docx?|xlsx?|pptx?|hwpx?)$/i.test(f)).sort()) {
     const { result } = await app.send('DOM.getDocument')

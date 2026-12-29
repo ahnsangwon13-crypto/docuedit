@@ -24,23 +24,35 @@ interface Part {
 
 const asset = (path: string): string => new URL(`engines/${path}`, document.baseURI).toString()
 
+class DownloadError extends Error {}
+
+/** Gets one engine file completely; a phone's connection often breaks for a moment. */
+async function download(path: string): Promise<Blob> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      const response = await fetch(asset(path))
+      if (response.ok) return await response.blob()
+      console.warn(`engine file ${path}: ${response.status}`)
+    } catch (error) {
+      console.warn(`engine file ${path}`, error)
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 1000 * (attempt + 1)))
+  }
+  throw new DownloadError('변환 도구를 받지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요.')
+}
+
 let manifest: Promise<Record<string, Part>> | null = null
 
 /** Engine files are stored compressed and in pieces, because the web host limits the size of one file. */
 async function loadEngineFile(key: string, type: string, say: Say): Promise<Blob> {
-  manifest ??= fetch(asset('engines.json')).then((r) => {
-    if (!r.ok) throw new Error('engine list missing')
-    return r.json() as Promise<Record<string, Part>>
-  })
+  manifest ??= download('engines.json').then(async (list) => JSON.parse(await list.text()) as Record<string, Part>)
   manifest.catch(() => (manifest = null))
   const entry = (await manifest)[key]
   if (!entry) throw new Error(`unknown engine file ${key}`)
   const pieces: Blob[] = []
   for (const [i, part] of entry.parts.entries()) {
     say(`변환 도구를 불러오는 중 (${i + 1}/${entry.parts.length})`)
-    const response = await fetch(asset(part))
-    if (!response.ok) throw new Error(`engine file ${part}: ${response.status}`)
-    pieces.push(await response.blob())
+    pieces.push(await download(part))
   }
   const plain = await new Response(new Blob(pieces).stream().pipeThrough(new DecompressionStream('gzip'))).blob()
   if (plain.size !== entry.bytes) throw new Error(`engine file ${key} is incomplete`)
@@ -226,6 +238,7 @@ export async function officeToPdf(file: File, say: Say): Promise<File> {
       return asPdf(new Uint8Array(result.data), file)
     }
   } catch (error) {
+    if (error instanceof DownloadError) throw error
     console.warn('office conversion', error)
   }
   closeOffice()
