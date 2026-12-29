@@ -35,12 +35,26 @@ function appShell(): Plugin {
   }
 }
 
+/** The Hangul engine is packed into dist/engines; its own reference would add a second, uncompressed copy. */
+function noSecondHangulEngine(): Plugin {
+  return {
+    name: 'no-second-hangul-engine',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.replaceAll('\\', '/').endsWith('@rhwp/core/rhwp.js')) return
+      const own = "new URL('rhwp_bg.wasm', import.meta.url)"
+      if (!code.includes(own)) throw new Error('@rhwp/core changed; check its wasm reference')
+      return { code: code.replace(own, 'undefined'), map: null }
+    }
+  }
+}
+
 export default defineConfig({
   root: __dirname,
   base: './',
   // pdf.js data and the recognition engine are shared with the desktop app.
   publicDir: resolve(__dirname, '../src/renderer/public'),
-  plugins: [react(), appShell()],
+  plugins: [noSecondHangulEngine(), react(), appShell()],
   build: { outDir: 'dist', emptyOutDir: true, target: ['es2022', 'safari16.4', 'chrome109'] },
   server: { port: 5173, strictPort: true, fs: { allow: [resolve(__dirname, '..')] } },
   preview: { port: 5173, strictPort: true, headers: isolated }
