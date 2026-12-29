@@ -6,8 +6,10 @@ import { recognizePage, setOcrProgressHandler } from '../../src/renderer/src/lib
 import { forgetPdfPage, registerRotatedPage } from '../../src/renderer/src/lib/pdfSource'
 import { makePiiMaskOverlays } from '../../src/renderer/src/lib/piiMask'
 import { forgetThumbnail } from '../../src/renderer/src/lib/thumbs'
+import { DEFAULT_FONT } from '../../src/renderer/src/lib/textMetrics'
 import type { EraseOverlay, OcrWord, PageItem, PiiKind } from '../../src/renderer/src/types'
 import { forgetFiles } from './deliver'
+import { fitItem, isItem, readyForPdf, TEXT_COLORS, TEXT_SIZE, turnItem, type Item, type SavedSignature } from './items'
 import { snapStroke, strokeBox, type Box, type Stroke } from './snap'
 
 /** A4's long edge in page units (PDF points x 2), so photos come out as normal-sized pages. */
@@ -31,7 +33,19 @@ function savedColor(): MaskColor {
   }
 }
 
+/** The middle of what is on screen, in page units: where new text and signatures go. */
+export const viewCenter = { x: 0, y: 0 }
+
 interface State {
+  /** The mask, text or signature being worked on. */
+  selected: string | null
+  select: (id: string | null) => void
+  textColor: string
+  addText: (text: string, color: string) => void
+  /** Empty text removes the box. */
+  editText: (id: string, text: string, color: string) => void
+  addSignature: (signature: SavedSignature) => void
+  updateItem: (item: Item) => void
   maskColor: MaskColor
   setMaskColor: (color: MaskColor) => void
   pages: PageItem[]
@@ -47,7 +61,7 @@ interface State {
   rub: (points: Stroke) => Promise<void>
   /** Starts reading the current page, so the first stroke does not have to wait. */
   prepare: () => void
-  removeMask: (id: string) => void
+  removeOverlay: (id: string) => void
   autoMask: (kinds: PiiKind[]) => Promise<void>
   rotate: () => Promise<void>
   removePage: (id: string) => void
@@ -135,7 +149,52 @@ export const useApp = create<State>((set, get) => {
   const patchPage = (id: string, patch: (page: PageItem) => PageItem): PageItem[] =>
     get().pages.map((page) => (page.id === id ? patch(page) : page))
 
+  const place = (page: PageItem, item: Item): void => {
+    let { x, y } = viewCenter
+    // A second item would otherwise land exactly on the first.
+    while (page.overlays.some((o) => isItem(o) && Math.abs(o.x + o.width / 2 - x) < 12 && Math.abs(o.y + o.height / 2 - y) < 12) && y < page.height) y += 44
+    const placed = fitItem({ ...item, x: x - item.width / 2, y: y - item.height / 2 }, page)
+    commit(patchPage(page.id, (now) => ({ ...now, overlays: [...now.overlays, placed] })))
+    set({ selected: placed.id })
+  }
+
   return {
+    selected: null,
+    textColor: TEXT_COLORS[0][1],
+
+    select: (selected) => set({ selected }),
+
+    addText: (raw, color) => {
+      const page = get().pages[get().index]
+      const text = raw.replace(/\r/g, '').replace(/\t/g, '    ').trimEnd()
+      if (!page || !text.trim()) return
+      set({ textColor: color })
+      const box = { id: crypto.randomUUID(), type: 'text' as const, x: 0, y: 0, width: 0, height: 0, text, fontSize: TEXT_SIZE, fontFamily: DEFAULT_FONT, bold: false, color, fillBg: false }
+      place(page, fitItem(box, page))
+    },
+
+    editText: (id, raw, color) => {
+      const page = get().pages[get().index]
+      const item = page?.overlays.find((o) => o.id === id)
+      if (item?.type !== 'text') return
+      const text = raw.replace(/\r/g, '').replace(/\t/g, '    ').trimEnd()
+      set({ textColor: color })
+      if (!text.trim()) get().removeOverlay(id)
+      else if (text !== item.text || color !== item.color) get().updateItem(fitItem({ ...item, text, color }, page))
+    },
+
+    addSignature: ({ dataUrl, width, height }) => {
+      const page = get().pages[get().index]
+      if (!page) return
+      const size = Math.min((page.width * 0.3) / width, (page.height * 0.12) / height)
+      place(page, { id: crypto.randomUUID(), type: 'signature', x: 0, y: 0, width: width * size, height: height * size, dataUrl })
+    },
+
+    updateItem: (item) => {
+      const page = get().pages[get().index]
+      if (page) commit(patchPage(page.id, (now) => ({ ...now, overlays: now.overlays.map((o) => (o.id === item.id ? item : o)) })))
+    },
+
     pages: [],
     index: 0,
     busy: null,
@@ -176,7 +235,7 @@ export const useApp = create<State>((set, get) => {
       if (!pages.length) set({ history: [] })
     },
 
-    goTo: (index) => set({ index: Math.max(0, Math.min(index, get().pages.length - 1)) }),
+    goTo: (index) => set({ selected: null, index: Math.max(0, Math.min(index, get().pages.length - 1)) }),
 
     prepare: () => {
       const page = get().pages[get().index]
@@ -218,7 +277,7 @@ export const useApp = create<State>((set, get) => {
       })
     },
 
-    removeMask: (id) => {
+    removeOverlay: (id) => {
       const page = get().pages[get().index]
       if (!page) return
       commit(patchPage(page.id, (item) => ({ ...item, overlays: item.overlays.filter((o) => o.id !== id) })))
@@ -241,7 +300,7 @@ export const useApp = create<State>((set, get) => {
           })
           // A partly masked number is still masked in full; only numbers already covered are skipped.
           const masks = makePiiMaskOverlays(words, kinds, page.width, page.height, get().maskColor).filter(
-            (m) => !page.overlays.some((o) => o.x <= m.x + 1 && o.y <= m.y + 1 && o.x + o.width >= m.x + m.width - 1 && o.y + o.height >= m.y + m.height - 1)
+            (m) => !page.overlays.some((o) => o.type === 'erase' && o.x <= m.x + 1 && o.y <= m.y + 1 && o.x + o.width >= m.x + m.width - 1 && o.y + o.height >= m.y + m.height - 1)
           )
           found += masks.length
           next.push(masks.length ? { ...page, overlays: [...page.overlays, ...masks] } : page)
@@ -274,7 +333,7 @@ export const useApp = create<State>((set, get) => {
             imageUrl: turned.url,
             width: item.height,
             height: item.width,
-            overlays: item.overlays.map((o) => ({ ...o, ...rotateBox(o, item.width, item.height, 'right') })),
+            overlays: item.overlays.map((o) => (isItem(o) ? turnItem(o, item) : { ...o, ...rotateBox(o, item.width, item.height, 'right') })),
             // Read again when needed: words found sideways are not usable.
             ocrWords: undefined,
             ocrText: undefined,
@@ -316,7 +375,7 @@ export const useApp = create<State>((set, get) => {
       set({ busy: 'PDF를 만드는 중' })
       while (get().settling.length) await new Promise((resolve) => setTimeout(resolve, 30))
       try {
-        const result = await pagesToPdf(get().pages, (busy) => set({ busy }), { maxBytes })
+        const result = await pagesToPdf(get().pages.map(readyForPdf), (busy) => set({ busy }), { maxBytes })
         const clean = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\.pdf$/i, '').trim() || '서류'
         return {
           file: new File([result.data], `${clean}.pdf`, { type: 'application/pdf' }),
@@ -332,7 +391,7 @@ export const useApp = create<State>((set, get) => {
 
     reset: () => {
       const { pages, history } = get()
-      set({ pages: [], history: [], index: 0, toast: null })
+      set({ pages: [], history: [], index: 0, toast: null, selected: null })
       forgetFiles()
       release([...pages, ...history.flat()])
     },

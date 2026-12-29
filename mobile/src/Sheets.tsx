@@ -7,9 +7,12 @@ import { cancelPdfPassword, getPasswordPromptState, submitPdfPassword, subscribe
 import { useThumbnail } from '../../src/renderer/src/lib/thumbs'
 import type { PageItem, PiiKind } from '../../src/renderer/src/types'
 import { canShare, save, share } from './deliver'
+import { isItem } from './items'
+import { ItemShape } from './ItemViews'
 import { useApp, type SavedPdf } from './store'
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** `steady` and `top` sheets hold something the user made, so a stray tap beside them does not close them. */
+export function Sheet({ title, onClose, place, children }: { title: string; onClose: () => void; place?: 'top' | 'steady'; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const el = dialog.current
@@ -18,13 +21,13 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   return (
     <dialog
       ref={dialog}
-      className="sheet"
+      className={place === 'top' ? 'sheet at-top' : 'sheet'}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault()
         onClose()
       }}
-      onClick={(event) => event.target === dialog.current && onClose()}
+      onClick={(event) => event.target === dialog.current && !place && onClose()}
     >
       <div className="sheet-body">
         <div className="sheet-head">
@@ -47,15 +50,16 @@ export function Thumb({ page }: { page: PageItem }) {
       {page.overlays.map((o) => (
         <i
           key={o.id}
-          className={o.type === 'erase' && o.color === '#ffffff' ? 'white' : undefined}
+          className={isItem(o) ? 'item' : o.type === 'erase' && o.color === '#ffffff' ? 'white' : undefined}
           style={{
             left: `${(o.x / page.width) * 100}%`,
             top: `${(o.y / page.height) * 100}%`,
             width: `${(o.width / page.width) * 100}%`,
             height: `${(o.height / page.height) * 100}%`
           }}
-        
-        />
+        >
+          {isItem(o) ? <ItemShape item={o} page={page} /> : null}
+        </i>
       ))}
     </span>
   )
@@ -180,7 +184,7 @@ export function SaveSheet({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState(() => pages[0]?.sourceName.replace(/\.[^.]+$/, '') || '서류')
   const [limit, setLimit] = useState(Infinity)
   const [saved, setSaved] = useState<SavedPdf | null>(null)
-  const masks = pages.reduce((sum, page) => sum + page.overlays.length, 0)
+  const masks = pages.reduce((sum, page) => sum + page.overlays.filter((o) => o.type === 'erase').length, 0)
 
   const keep = (file: File): void =>
     void save(file).then(

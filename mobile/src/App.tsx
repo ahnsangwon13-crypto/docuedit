@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { App as Phone } from '@capacitor/app'
 import { cancelPdfPassword, getPasswordPromptState } from '../../src/renderer/src/lib/passwordPrompt'
 import { isApp } from './deliver'
+import { isItem } from './items'
+import { ItemBar, SignSheet, TextSheet } from './ItemViews'
 import { PageView, TurnButtons } from './PageView'
 import { AutoMaskSheet, PagesSheet, PasswordSheet, SaveSheet, Sheet } from './Sheets'
 import { useApp } from './store'
 
-type Open = 'auto' | 'pages' | 'save' | 'leave' | null
+type Open = 'auto' | 'text' | 'edit' | 'sign' | 'pages' | 'save' | 'leave' | null
 
 const icon = (d: string): ReactNode => (
   <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -16,6 +18,8 @@ const icon = (d: string): ReactNode => (
 const ICONS = {
   add: icon('M12 5v14M5 12h14'),
   mask: icon('M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M7 10h10v4H7z'),
+  text: icon('M5 7V5h14v2M12 5v14M9 19h6'),
+  sign: icon('M4 15l1-4L15 1l3 3L8 14zM4 20c3 0 3-2 6-2s3 2 6 2 3-1 4-1'),
   rotate: icon('M20 11a8 8 0 1 0-2.3 6M20 5v6h-6'),
   pages: icon('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'),
   undo: icon('M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3'),
@@ -23,13 +27,15 @@ const ICONS = {
 }
 
 export default function App() {
-  const { pages, index, busy, toast, history, maskColor, setMaskColor, openFiles, rotate, undo, reset, setToast } = useApp()
+  const { pages, index, busy, toast, history, maskColor, setMaskColor, selected, select, openFiles, rotate, undo, reset, setToast } = useApp()
   const [open, setOpen] = useState<Open>(null)
   const [masking, setMasking] = useState(false)
   const filePicker = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
   const close = useCallback(() => setOpen(null), [])
   const page = pages[index]
+  const chosen = page?.overlays.find((o) => o.id === selected)
+  const item = isItem(chosen) && !masking ? chosen : null
 
   useEffect(() => {
     if (!toast) return
@@ -53,6 +59,7 @@ export default function App() {
     if (getPasswordPromptState()) cancelPdfPassword()
     else if (busy) return
     else if (open) setOpen(null)
+    else if (item) select(null)
     else if (masking) setMasking(false)
     else if (pages.length) setOpen('leave')
     else void Phone.exitApp()
@@ -91,7 +98,7 @@ export default function App() {
             </button>
           </header>
 
-          <PageView page={page} masking={masking} />
+          <PageView page={page} masking={masking} onEditText={() => setOpen('edit')} />
 
           {masking ? (
             <div className="mask-bar">
@@ -122,15 +129,28 @@ export default function App() {
                 </button>
               </div>
             </div>
+          ) : item ? (
+            <ItemBar item={item} page={page} onEdit={() => setOpen('edit')} />
           ) : (
             <nav className="tools" aria-label="편집">
               <button type="button" onClick={() => filePicker.current?.click()}>
                 {ICONS.add}
                 추가
               </button>
-              <button type="button" onClick={() => setMasking(true)}>
+              <button type="button" onClick={() => {
+                  select(null)
+                  setMasking(true)
+                }}>
                 {ICONS.mask}
                 가리기
+              </button>
+              <button type="button" onClick={() => setOpen('text')}>
+                {ICONS.text}
+                텍스트
+              </button>
+              <button type="button" onClick={() => setOpen('sign')}>
+                {ICONS.sign}
+                서명
               </button>
               <button type="button" onClick={() => void rotate()}>
                 {ICONS.rotate}
@@ -168,6 +188,9 @@ export default function App() {
       )}
 
       {open === 'auto' ? <AutoMaskSheet onClose={close} /> : null}
+      {open === 'text' && page ? <TextSheet item={null} onClose={close} /> : null}
+      {open === 'edit' && item ? <TextSheet item={item} onClose={close} /> : null}
+      {open === 'sign' && page ? <SignSheet onClose={close} /> : null}
       {open === 'pages' ? <PagesSheet onClose={close} onAdd={() => filePicker.current?.click()} /> : null}
       {open === 'save' && page ? <SaveSheet onClose={close} /> : null}
       {open === 'leave' ? (

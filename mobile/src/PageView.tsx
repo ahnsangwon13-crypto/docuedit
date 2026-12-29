@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Overlay, PageItem } from '../../src/renderer/src/types'
 import { RUB_WIDTH } from './snap'
-import { useApp } from './store'
+import { isItem, scaleItem, fitItem, type Item } from './items'
+import { ItemShape } from './ItemViews'
+import { useApp, viewCenter } from './store'
 
 const MAX_ZOOM = 6
 const TAP_SLOP = 8
@@ -34,8 +36,13 @@ function touches(overlay: Overlay, at: Point, slack: number): boolean {
 }
 
 /** One finger rubs a mask on (masking) or swipes to the next page (moves the page when zoomed); two fingers always zoom. */
-export function PageView({ page, masking }: { page: PageItem; masking: boolean }) {
-  const { pages, index, goTo, rub, prepare, settling, removeMask } = useApp()
+export function PageView({ page, masking, onEditText }: { page: PageItem; masking: boolean; onEditText: () => void }) {
+  const { pages, index, goTo, rub, prepare, settling, removeOverlay, updateItem, select: setSelected } = useApp()
+  const selectedId = useApp((s) => s.selected)
+  const selected = page.overlays.some((o) => o.id === selectedId) ? selectedId : null
+  /** Text or signature following the finger; stored once, when the finger lifts. */
+  const [held, setHeld] = useState<Item | null>(null)
+  const editNext = useRef(false)
   const area = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [view, setView] = useState<View>(HOME)
@@ -43,9 +50,8 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
   const drawn = useRef<[number, number][]>([])
   const [slide, setSlide] = useState(0)
   const [live, setLive] = useState(false)
-  const [selected, setSelected] = useState<string | null>(null)
   const points = useRef(new Map<number, Point>())
-  const gesture = useRef<{ start: Point; from: View; pinch?: { distance: number; mid: Point }; moved: boolean; multi: boolean; sideways?: boolean } | null>(null)
+  const gesture = useRef<{ start: Point; from: View; pinch?: { distance: number; mid: Point }; moved: boolean; multi: boolean; sideways?: boolean; item?: Item; grip?: boolean; point?: Point } | null>(null)
 
   useLayoutEffect(() => {
     const el = area.current
@@ -67,7 +73,7 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
   }, [])
   useEffect(() => {
     setView(HOME)
-    setSelected(null)
+    setHeld(null)
     clearDraft()
   }, [page.id, page.imageUrl])
   useEffect(() => {
@@ -82,6 +88,20 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
   const fit = Math.min((size.width - 24) / page.width, (size.height - 24) / page.height)
   const width = Math.max(0, page.width * fit)
   const height = Math.max(0, page.height * fit)
+
+  useEffect(() => {
+    if (!(fit > 0)) return
+    viewCenter.x = page.width / 2 - view.x / (fit * view.zoom)
+    viewCenter.y = page.height / 2 - view.y / (fit * view.zoom)
+  }, [page, view, fit])
+
+  const itemAt = (point: Point): Item | undefined => {
+    const at = toPage(point)
+    const slack = 10 / (fit * view.zoom)
+    const items = page.overlays.filter(isItem).reverse()
+    // The selected one wins where two overlap.
+    return items.find((o) => o.id === selected && touches(o, at, slack)) ?? items.find((o) => touches(o, at, slack))
+  }
 
   const clampView = (next: View): View => {
     const zoom = Math.max(1, Math.min(MAX_ZOOM, next.zoom))
@@ -114,10 +134,15 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     const point = { x: event.clientX, y: event.clientY }
     points.current.set(event.pointerId, point)
     setLive(true)
-    if (points.current.size === 1) gesture.current = { start: point, from: view, moved: false, multi: false }
+    if (points.current.size === 1) {
+      const grip = Boolean((event.target as Element).closest('.grip'))
+      const item = masking ? undefined : grip ? page.overlays.filter(isItem).find((o) => o.id === selected) : itemAt(point)
+      gesture.current = { start: point, from: view, moved: false, multi: false, item, grip }
+    }
     else if (points.current.size === 2 && gesture.current) {
       clearDraft()
       setSlide(0)
+      setHeld(null)
       gesture.current = { ...gesture.current, from: view, pinch: pinchOf(), multi: true }
     }
   }
@@ -149,6 +174,17 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     if (!g.moved && Math.hypot(dx, dy) < TAP_SLOP) return
     if (!g.moved) g.sideways = Math.abs(dx) > Math.abs(dy)
     g.moved = true
+    if (g.item) {
+      setSelected(g.item.id)
+      const unit = fit * view.zoom
+      if (g.grip) {
+        const { width: w, height: h } = g.item
+        // How far the corner was pulled along the diagonal.
+        const grow = ((dx / unit) * w + (dy / unit) * h) / (w * w + h * h)
+        setHeld(scaleItem(g.item, Math.max(0.05, 1 + grow), page))
+      } else setHeld(fitItem({ ...g.item, x: g.item.x + dx / unit, y: g.item.y + dy / unit }, page))
+      return
+    }
     if (masking) {
       if (!drawn.current.length) {
         setSelected(null)
@@ -178,14 +214,24 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     gesture.current = null
     setLive(false)
     setSlide(0)
+    setHeld(null)
     if (g.multi || event.type === 'pointercancel') {
       clearDraft()
+      return
+    }
+    if (g.item) {
+      if (held) updateItem(held)
+      else if (!g.moved) {
+        // Opened from the click that follows, so that click cannot land on the editor instead.
+        if (g.item.id === selected && g.item.type === 'text' && !g.grip) editNext.current = true
+        else setSelected(g.item.id)
+      }
       return
     }
     const dx = event.clientX - g.start.x
     if (!g.moved) {
       const at = toPage(g.start)
-      const hit = [...page.overlays].reverse().find((o) => touches(o, at, 8 / (fit * view.zoom)))
+      const hit = [...page.overlays].reverse().find((o) => !isItem(o) && touches(o, at, 8 / (fit * view.zoom)))
       setSelected(hit ? hit.id : null)
       if (!hit && !selected && !masking && view.zoom === 1) {
         const rect = area.current!.getBoundingClientRect()
@@ -211,7 +257,12 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
   const strokes = [...settling.filter((item) => item.pageId === page.id).map((item) => item.points), ...(draft.length > 1 ? [draft] : [])]
 
   return (
-    <div className={live ? 'page-area live' : 'page-area'} ref={area} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+    <div className={live ? 'page-area live' : 'page-area'} ref={area} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onClick={() => {
+        if (editNext.current) onEditText()
+        editNext.current = false
+      }}
+    >
       {/* The pages on both sides are kept ready, so a swipe shows them at once. */}
       {pages.slice(Math.max(0, index - 1), index + 2).map((item) => {
         const turn = pages.indexOf(item) - index
@@ -231,7 +282,18 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
         }}
       >
         <img src={item.imageUrl} alt={current ? `${index + 1}쪽` : ''} draggable={false} />
-        {item.overlays.map((overlay) => (
+        {item.overlays.map((stored) => {
+          const overlay: Overlay = held?.id === stored.id ? held : stored
+          if (isItem(overlay)) {
+            const active = overlay.id === selected && !masking
+            return (
+              <div key={overlay.id} className={active ? 'item selected' : 'item'} style={{ ...place(overlay, item), outlineWidth: 2 / view.zoom }}>
+                <ItemShape item={overlay} page={item} />
+                {active ? <span className="grip" style={{ transform: `scale(${1 / view.zoom})` }} /> : null}
+              </div>
+            )
+          }
+          return (
           <div key={overlay.id} className={`mask${overlay.type === 'erase' && overlay.color === '#ffffff' ? ' white' : ''}${overlay.id === selected ? ' selected' : ''}`} style={place(overlay, item)}>
             {overlay.id === selected ? (
               <button
@@ -240,14 +302,15 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
                 style={{ transform: `translate(-50%, -130%) scale(${1 / view.zoom})` }}
                 onClick={() => {
                   setSelected(null)
-                  removeMask(overlay.id)
+                  removeOverlay(overlay.id)
                 }}
               >
                 가림 해제
               </button>
             ) : null}
           </div>
-        ))}
+          )
+        })}
         {current && strokes.length ? (
           <svg className="rubbing" viewBox={`0 0 ${page.width} ${page.height}`} preserveAspectRatio="none" aria-hidden="true">
             {strokes.map((points, i) => (
@@ -258,7 +321,7 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
       </div>
         )
       })}
-      {!masking && view.zoom === 1 ? <TurnButtons className="turn" /> : null}
+      {!masking && !selected && view.zoom === 1 ? <TurnButtons className="turn" /> : null}
     </div>
   )
 }
