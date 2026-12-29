@@ -1,0 +1,4 @@
+# The Office engine uses threads, which browsers allow only on isolated pages.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp

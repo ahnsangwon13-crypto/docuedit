@@ -11,7 +11,17 @@ const shots = process.argv[5] ?? join(tmpdir(), 'docuedit-android')
 mkdirSync(shots, { recursive: true })
 const exe = process.env.ADB ?? join(process.env.LOCALAPPDATA, 'docuedit-android', 'sdk', 'platform-tools', 'adb.exe')
 const APP = 'com.docuedit.app'
-const adb = (...args) => execFileSync(exe, args, { maxBuffer: 1 << 28 })
+const adb = (...args) => {
+  for (let i = 0; ; i += 1) {
+    try {
+      return execFileSync(exe, args, { maxBuffer: 1 << 28 })
+    } catch (error) {
+      // A busy emulator drops single connections. An install is retried by its caller.
+      if (i === 4 || args[0] === 'install' || !/closed|protocol fault|offline|not found|connection/i.test(String(error.stderr))) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000)
+    }
+  }
+}
 const sh = (command) => adb('shell', command).toString()
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let failed = 0
@@ -38,7 +48,7 @@ const nodes = () => {
     return { text: get('text') || get('content-desc'), pkg: get('package'), cls: get('class'), x1, y1, x2, y2, x: (x1 + x2) / 2, y: (y1 + y2) / 2 }
   })
 }
-const find = async (what, seconds = 20) => {
+const find = async (what, seconds = 60) => {
   const match = what instanceof RegExp ? (t) => what.test(t) : (t) => t === what
   let all = []
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(400)) {
@@ -57,9 +67,14 @@ const tap = async (what, seconds) => {
   const n = await find(what, seconds)
   await tapAt(n.x, n.y)
 }
+/** Where each tool of the edit menu is, as shares of the screen. The emulator can leave a just opened menu out of its
+    screen contents for good, although it is drawn, so the tools are tapped by place. */
+const TOOLS = { 가리기: 0.16, 텍스트: 0.387, 서명: 0.613, 보정: 0.84 }
 const pickTool = async (name) => {
-  await tap('편집')
-  await tap(name)
+  const edit = await find('편집')
+  await tapAt(edit.x, edit.y)
+  const [w, h] = sh('wm size').match(/(\d+)x(\d+)/).slice(1).map(Number)
+  await tapAt(w * TOOLS[name], edit.y - h * 0.098)
 }
 
 for (let left = 4; ; left -= 1) {
@@ -103,9 +118,9 @@ await pick('test-photo')
 await find('2쪽', 40)
 report(true, 'adds a photo')
 sh('input swipe 250 1100 850 1100 200')
-await find('1쪽', 10)
+await find('1쪽', 60)
 sh('input swipe 850 1100 250 1100 200')
-await find('2쪽', 10)
+await find('2쪽', 60)
 report(true, 'swiping turns the pages both ways')
 
 // Correcting the photo: offered, corners by finger, back one step at a time, undo, and again from the toolbar.
@@ -127,26 +142,31 @@ await find('보정 후', 60)
 await sleep(500)
 shot('22-look')
 sh('input keyevent 4')
-await find('종이 모서리 맞추기', 10)
+await find('종이 모서리 맞추기', 60)
 sh('input keyevent 4')
-await find('추가', 10)
+await find('추가', 60)
 report(true, 'back leaves the correction one step at a time')
 await tap('편집')
-await find('가리기', 10)
 shot('21b-edit-menu')
 sh('input keyevent 4')
 await sleep(500)
-report(!nodes().some((n) => n.text === '가리기') && nodes().some((n) => n.text === '편집'), 'back closes the edit menu without leaving the document')
+shot('21c-menu-closed')
+report(nodes().some((n) => n.text === '편집') && !nodes().some((n) => n.text === '작업 지우고 나가기'), 'back closes the edit menu without leaving the document')
 await pickTool('보정')
 await find(/찾은 종이입니다/, 40)
 await tap('다음')
 await find('보정 후', 60)
 const began = Date.now()
 await tap('적용')
-await find('2쪽', 90)
-const flat = await find('2쪽')
+const straight = (n) => (n.x2 - n.x1) / (n.y2 - n.y1)
+let flat = await find('2쪽', 90)
+// The picture is replaced a moment after the button; the screen contents can still describe the old one.
+for (let i = 0; i < 25 && Math.abs(straight(flat) - 1191 / 1684) >= 0.01; i += 1) {
+  await sleep(1000)
+  flat = await find('2쪽')
+}
 shot('23-corrected')
-report(Math.abs((flat.x2 - flat.x1) / (flat.y2 - flat.y1) - 1191 / 1684) < 0.01, 'the corrected photo is an A4 page', `${((Date.now() - began) / 1000).toFixed(1)}s`)
+report(Math.abs((flat.x2 - flat.x1) / (flat.y2 - flat.y1) - 1191 / 1684) < 0.01, 'the corrected photo is an A4 page', `${straight(flat).toFixed(3)} ${((Date.now() - began) / 1000).toFixed(1)}s`)
 await tap('되돌리기')
 await sleep(500)
 const slanted = await find('2쪽')

@@ -18,13 +18,22 @@ android {
     defaultConfig {
         applicationId "com.docuedit.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 7
-        versionName "1.2.1"
+        versionCode 8
+        versionName "1.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
+            // The engine pieces are compressed already.
+            noCompress 'bin'
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // The Office engine is a program, and Android runs programs only from extracted library files.
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ["**/*.so"]
         }
     }
     signingConfigs {

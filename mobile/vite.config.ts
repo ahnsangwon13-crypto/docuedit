@@ -2,6 +2,9 @@ import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
+import { packEngines } from './engines.mjs'
+
+const isolated = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }
 
 const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string }
 
@@ -13,6 +16,7 @@ function appShell(): Plugin {
     apply: 'build',
     closeBundle() {
       cpSync(resolve(__dirname, 'static'), out, { recursive: true })
+      const engineParts = packEngines(out)
       // The .wasm.js cores already contain these.
       for (const name of readdirSync(resolve(out, 'tesseract'))) {
         if (name.endsWith('.wasm')) rmSync(resolve(out, 'tesseract', name))
@@ -25,6 +29,7 @@ function appShell(): Plugin {
         readFileSync(worker, 'utf8')
           .replace('__VERSION__', `${version}-${Date.now().toString(36)}`)
           .replace('__PRECACHE__', JSON.stringify(precache))
+          .replace('__ENGINE_PARTS__', JSON.stringify(engineParts))
       )
     }
   }
@@ -38,5 +43,5 @@ export default defineConfig({
   plugins: [react(), appShell()],
   build: { outDir: 'dist', emptyOutDir: true, target: ['es2022', 'safari16.4', 'chrome109'] },
   server: { port: 5173, strictPort: true, fs: { allow: [resolve(__dirname, '..')] } },
-  preview: { port: 5173, strictPort: true }
+  preview: { port: 5173, strictPort: true, headers: isolated }
 })

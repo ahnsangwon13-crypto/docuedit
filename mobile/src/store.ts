@@ -10,6 +10,7 @@ import { enhancePageImage, type QuadCorners, type ScanFilter } from '../../src/r
 import { DEFAULT_FONT } from '../../src/renderer/src/lib/textMetrics'
 import type { EraseOverlay, OcrWord, PageItem, PiiKind } from '../../src/renderer/src/types'
 import { lastColor, recolour, rememberColor } from './colors'
+import { hangulToPages, isHangulFile, isOfficeFile, officeToPdf } from './convert'
 import { forgetFiles } from './deliver'
 import { fitItem, isItem, readyForPdf, TEXT_SIZE, turnItem, type Item, type SavedSignature } from './items'
 import { carryOverlays, isWhole, scannedSize, suggestCorners } from './scan'
@@ -103,7 +104,7 @@ async function photoToPage(file: File): Promise<PageItem> {
   const source = URL.createObjectURL(file)
   try {
     const image = await loadImage(source).catch(() => {
-      throw new Error(`${file.name} 사진을 열 수 없습니다. JPG나 PNG 파일을 골라 주세요.`)
+      throw new Error(`${file.name} 파일은 열 수 없습니다. PDF, 사진, Word, Excel, PowerPoint, 한글 파일을 골라 주세요.`)
     })
     const edge = Math.max(image.naturalWidth, image.naturalHeight)
     const scale = Math.min(1, PHOTO_MAX_EDGE / edge)
@@ -251,11 +252,19 @@ export const useApp = create<State>((set, get) => {
       const added: PageItem[] = []
       const problems: string[] = []
       const sheets: Record<string, QuadCorners | null> = {}
+      let converted = false
       set({ busy: '불러오는 중' })
       for (const file of files) {
         try {
           if (isPdfFile(file)) {
             await streamPdfPages(file, (busy) => set({ busy }), (page) => added.push(page))
+          } else if (isHangulFile(file)) {
+            await hangulToPages(file, (busy) => set({ busy }), (page) => added.push(page))
+            converted = true
+          } else if (isOfficeFile(file)) {
+            const pdf = await officeToPdf(file, (busy) => set({ busy }))
+            await streamPdfPages(pdf, (busy) => set({ busy }), (page) => added.push(page))
+            converted = true
           } else {
             set({ busy: `${file.name} 불러오는 중` })
             const page = await photoToPage(file)
@@ -269,7 +278,7 @@ export const useApp = create<State>((set, get) => {
       const { pages } = get()
       if (added.length) commit([...pages, ...added], pages.length)
       set({ sheets: { ...get().sheets, ...sheets }, offers: [...get().offers, ...Object.keys(sheets)] })
-      set({ busy: null, toast: problems[0] ?? null })
+      set({ busy: null, toast: problems[0] ?? (converted ? '원본과 모양이 조금 다를 수 있습니다. 확인해 주세요.' : null) })
       if (!pages.length) set({ history: [] })
     },
 

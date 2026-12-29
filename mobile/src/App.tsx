@@ -99,7 +99,7 @@ export default function App() {
 
   return (
     <>
-      <input ref={filePicker} data-testid="files" type="file" hidden multiple accept="application/pdf,image/*" onChange={picked} />
+      <input ref={filePicker} data-testid="files" type="file" hidden multiple accept="*/*" onChange={picked} />
       <input ref={camera} type="file" hidden accept="image/*" capture="environment" onChange={picked} />
 
       {page && scan ? (

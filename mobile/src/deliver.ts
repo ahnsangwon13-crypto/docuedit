@@ -12,9 +12,9 @@ export const isApp = Capacitor.isNativePlatform()
 const documents = registerPlugin<DocumentsPlugin>('Documents')
 
 /** A multiple of three, so the base64 pieces join without padding in between. */
-const PIECE = 768 * 1024
+export const PIECE = 768 * 1024
 
-function base64(piece: Blob): Promise<string> {
+export function base64(piece: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')

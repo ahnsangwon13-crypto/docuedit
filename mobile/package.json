@@ -9,7 +9,9 @@
   "dependencies": {
     "@capacitor/android": "9.2.1",
     "@capacitor/app": "9.0.3",
-    "@capacitor/core": "9.2.1"
+    "@capacitor/core": "9.2.1",
+    "@matbee/libreoffice-converter": "2.7.2",
+    "@rhwp/core": "0.9.3"
   },
   "devDependencies": {
     "@capacitor/cli": "9.2.1"

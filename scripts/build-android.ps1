@@ -3,7 +3,7 @@
     powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1 [-DebugOnly]
   Needs a JDK and Android SDK in %LOCALAPPDATA%\docuedit-android and the signing key in %USERPROFILE%\.docuedit.
 #>
-param([switch]$DebugOnly)
+param([switch]$DebugOnly, [switch]$WithEmulator)
 $root = Split-Path -Parent $PSScriptRoot
 $tools = "$env:LOCALAPPDATA\docuedit-android"
 $env:JAVA_HOME = "$tools\jdk"
@@ -16,6 +16,7 @@ function Step([scriptblock]$Run) {
 }
 Set-Location $root
 Step { npx vite build --config mobile/vite.config.ts --logLevel warn }
+if ($WithEmulator) { Step { node scripts/android-node.mjs --with-x86 } } else { Step { node scripts/android-node.mjs } }
 Set-Location "$root\mobile"
 Step { npx cap sync android }
 Set-Location "$root\mobile\android"
