@@ -111,6 +111,14 @@ export function SignSheet({ onClose }: { onClose: () => void }) {
     drawPen(ctx, pen, PEN_WIDTH, color)
   }, [pen, color])
 
+  useEffect(() => {
+    // Otherwise the browser takes a quick stroke for a fling and swallows the tap that follows it.
+    const el = pad.current
+    const still = (event: TouchEvent): void => event.preventDefault()
+    el?.addEventListener('touchmove', still, { passive: false })
+    return () => el?.removeEventListener('touchmove', still)
+  }, [])
+
   const at = (event: { clientX: number; clientY: number }): [number, number] => {
     const rect = pad.current!.getBoundingClientRect()
     return [Math.max(0, Math.min(rect.width, event.clientX - rect.left)), Math.max(0, Math.min(rect.height, event.clientY - rect.top))]
