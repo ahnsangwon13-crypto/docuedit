@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { App as Phone } from '@capacitor/app'
 import { cancelPdfPassword, getPasswordPromptState } from '../../src/renderer/src/lib/passwordPrompt'
 import { isApp } from './deliver'
-import { PageView } from './PageView'
+import { PageView, TurnButtons } from './PageView'
 import { AutoMaskSheet, PagesSheet, PasswordSheet, SaveSheet, Sheet } from './Sheets'
 import { useApp } from './store'
 
@@ -95,7 +95,10 @@ export default function App() {
 
           {masking ? (
             <div className="mask-bar">
-              <p>가릴 글자를 문지르세요. 두 손가락으로 확대합니다.</p>
+              <div className="mask-help">
+                <p>문질러 가리고, 벌려서 확대하세요.</p>
+                <TurnButtons className="mask-turn" />
+              </div>
               <div className="colors" role="group" aria-label="가리는 색">
                 <button type="button" aria-pressed={maskColor === '#111111'} onClick={() => setMaskColor('#111111')}>
                   <i className="black" />

@@ -5,6 +5,8 @@ import { useApp } from './store'
 
 const MAX_ZOOM = 6
 const TAP_SLOP = 8
+/** Share of the width at each side where a tap turns the page. */
+const TURN_ZONE = 0.28
 
 interface View {
   zoom: number
@@ -31,18 +33,19 @@ function touches(overlay: Overlay, at: Point, slack: number): boolean {
   )
 }
 
-/** One finger rubs a mask on (masking) or moves/swipes; two fingers always zoom. */
+/** One finger rubs a mask on (masking) or swipes to the next page (moves the page when zoomed); two fingers always zoom. */
 export function PageView({ page, masking }: { page: PageItem; masking: boolean }) {
-  const { index, goTo, rub, prepare, settling, removeMask } = useApp()
+  const { pages, index, goTo, rub, prepare, settling, removeMask } = useApp()
   const area = useRef<HTMLDivElement>(null)
-  const sheet = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [view, setView] = useState<View>(HOME)
   const [draft, setDraft] = useState<[number, number][]>([])
   const drawn = useRef<[number, number][]>([])
+  const [slide, setSlide] = useState(0)
+  const [live, setLive] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const points = useRef(new Map<number, Point>())
-  const gesture = useRef<{ start: Point; from: View; pinch?: { distance: number; mid: Point }; moved: boolean; multi: boolean } | null>(null)
+  const gesture = useRef<{ start: Point; from: View; pinch?: { distance: number; mid: Point }; moved: boolean; multi: boolean; sideways?: boolean } | null>(null)
 
   useLayoutEffect(() => {
     const el = area.current
@@ -90,10 +93,13 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
   }
 
   const toPage = (point: Point): Point => {
-    const rect = sheet.current!.getBoundingClientRect()
+    // Worked out from the area, because the sheet itself may still be sliding into place.
+    const rect = area.current!.getBoundingClientRect()
+    const left = rect.left + rect.width / 2 + view.x - (width * view.zoom) / 2
+    const top = rect.top + rect.height / 2 + view.y - (height * view.zoom) / 2
     return {
-      x: Math.max(0, Math.min(page.width, ((point.x - rect.left) / rect.width) * page.width)),
-      y: Math.max(0, Math.min(page.height, ((point.y - rect.top) / rect.height) * page.height))
+      x: Math.max(0, Math.min(page.width, (point.x - left) / (fit * view.zoom))),
+      y: Math.max(0, Math.min(page.height, (point.y - top) / (fit * view.zoom)))
     }
   }
 
@@ -107,9 +113,11 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     area.current?.setPointerCapture(event.pointerId)
     const point = { x: event.clientX, y: event.clientY }
     points.current.set(event.pointerId, point)
+    setLive(true)
     if (points.current.size === 1) gesture.current = { start: point, from: view, moved: false, multi: false }
     else if (points.current.size === 2 && gesture.current) {
       clearDraft()
+      setSlide(0)
       gesture.current = { ...gesture.current, from: view, pinch: pinchOf(), multi: true }
     }
   }
@@ -139,6 +147,7 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     const dx = point.x - g.start.x
     const dy = point.y - g.start.y
     if (!g.moved && Math.hypot(dx, dy) < TAP_SLOP) return
+    if (!g.moved) g.sideways = Math.abs(dx) > Math.abs(dy)
     g.moved = true
     if (masking) {
       if (!drawn.current.length) {
@@ -155,6 +164,11 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
       }
       setDraft([...drawn.current])
     } else if (view.zoom > 1) setView(clampView({ zoom: g.from.zoom, x: g.from.x + dx, y: g.from.y + dy }))
+    else if (g.sideways) {
+      // Past the first or last page it follows only a little, like the end of a photo album.
+      const wall = (dx > 0 && index === 0) || (dx < 0 && index === pages.length - 1)
+      setSlide(wall ? dx * 0.25 : dx)
+    }
   }
 
   const up = (event: PointerEvent): void => {
@@ -162,6 +176,8 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
     const g = gesture.current
     if (points.current.size > 0 || !g) return
     gesture.current = null
+    setLive(false)
+    setSlide(0)
     if (g.multi || event.type === 'pointercancel') {
       clearDraft()
       return
@@ -171,33 +187,52 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
       const at = toPage(g.start)
       const hit = [...page.overlays].reverse().find((o) => touches(o, at, 8 / (fit * view.zoom)))
       setSelected(hit ? hit.id : null)
+      if (!hit && !selected && !masking && view.zoom === 1) {
+        const rect = area.current!.getBoundingClientRect()
+        const share = (g.start.x - rect.left) / rect.width
+        if (share < TURN_ZONE) goTo(index - 1)
+        else if (share > 1 - TURN_ZONE) goTo(index + 1)
+      }
     } else if (masking) {
       void rub(drawn.current)
       clearDraft()
-    } else if (g.from.zoom === 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(event.clientY - g.start.y) * 1.4) {
+    } else if (g.from.zoom === 1 && g.sideways && Math.abs(dx) > 50) {
       goTo(index + (dx < 0 ? 1 : -1))
     }
   }
 
-  const place = (box: Box): React.CSSProperties => ({
-    left: `${(box.x / page.width) * 100}%`,
-    top: `${(box.y / page.height) * 100}%`,
-    width: `${(box.width / page.width) * 100}%`,
-    height: `${(box.height / page.height) * 100}%`
+  const place = (box: Box, on: PageItem = page): React.CSSProperties => ({
+    left: `${(box.x / on.width) * 100}%`,
+    top: `${(box.y / on.height) * 100}%`,
+    width: `${(box.width / on.width) * 100}%`,
+    height: `${(box.height / on.height) * 100}%`
   })
 
   const strokes = [...settling.filter((item) => item.pageId === page.id).map((item) => item.points), ...(draft.length > 1 ? [draft] : [])]
 
   return (
-    <div className="page-area" ref={area} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+    <div className={live ? 'page-area live' : 'page-area'} ref={area} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+      {/* The pages on both sides are kept ready, so a swipe shows them at once. */}
+      {pages.slice(Math.max(0, index - 1), index + 2).map((item) => {
+        const turn = pages.indexOf(item) - index
+        const current = turn === 0
+        const scale = Math.max(0, Math.min((size.width - 24) / item.width, (size.height - 24) / item.height))
+        const x = turn * size.width + slide + (current ? view.x : 0)
+        const y = current ? view.y : 0
+        return (
       <div
-        className="page-sheet"
-        ref={sheet}
-        style={{ width, height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
+        key={item.id}
+        className={current ? 'page-sheet' : 'page-side'}
+        aria-hidden={!current}
+        style={{
+          width: item.width * scale,
+          height: item.height * scale,
+          transform: `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${current ? view.zoom : 1})`
+        }}
       >
-        <img src={page.imageUrl} alt={`${index + 1}쪽`} draggable={false} />
-        {page.overlays.map((overlay) => (
-          <div key={overlay.id} className={`mask${overlay.type === 'erase' && overlay.color === '#ffffff' ? ' white' : ''}${overlay.id === selected ? ' selected' : ''}`} style={place(overlay)}>
+        <img src={item.imageUrl} alt={current ? `${index + 1}쪽` : ''} draggable={false} />
+        {item.overlays.map((overlay) => (
+          <div key={overlay.id} className={`mask${overlay.type === 'erase' && overlay.color === '#ffffff' ? ' white' : ''}${overlay.id === selected ? ' selected' : ''}`} style={place(overlay, item)}>
             {overlay.id === selected ? (
               <button
                 type="button"
@@ -213,7 +248,7 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
             ) : null}
           </div>
         ))}
-        {strokes.length ? (
+        {current && strokes.length ? (
           <svg className="rubbing" viewBox={`0 0 ${page.width} ${page.height}`} preserveAspectRatio="none" aria-hidden="true">
             {strokes.map((points, i) => (
               <polyline key={i} points={points.map((p) => p.join(',')).join(' ')} strokeWidth={RUB_WIDTH} />
@@ -221,6 +256,33 @@ export function PageView({ page, masking }: { page: PageItem; masking: boolean }
           </svg>
         ) : null}
       </div>
+        )
+      })}
+      {!masking && view.zoom === 1 ? <TurnButtons className="turn" /> : null}
     </div>
+  )
+}
+
+/** Previous and next buttons; the one that leads nowhere is left out. */
+export function TurnButtons({ className }: { className: string }) {
+  const { pages, index, goTo } = useApp()
+  const arrow = (d: string): React.ReactNode => (
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+  return (
+    <>
+      {index > 0 ? (
+        <button type="button" className={`${className} previous`} aria-label="이전 쪽" onClick={() => goTo(index - 1)}>
+          {arrow('m15 5-7 7 7 7')}
+        </button>
+      ) : null}
+      {index < pages.length - 1 ? (
+        <button type="button" className={`${className} next`} aria-label="다음 쪽" onClick={() => goTo(index + 1)}>
+          {arrow('m9 5 7 7-7 7')}
+        </button>
+      ) : null}
+    </>
   )
 }
