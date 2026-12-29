@@ -250,10 +250,10 @@ export const useApp = create<State>((set, get) => {
         if (found) commit(next, first)
         set({
           toast: unread
-            ? `${unread}쪽은 글자를 읽지 못했습니다. 직접 문질러 가려 주세요.`
+            ? `${unread}쪽은 글자를 읽지 못했습니다. 가릴 곳에 직접 선을 그어 주세요.`
             : found
               ? `${found}곳을 가렸습니다. 빠진 곳이 없는지 확인해 주세요.`
-              : '찾지 못했습니다. 가릴 곳을 손가락으로 문질러 주세요.'
+              : '찾지 못했습니다. 가릴 곳에 직접 선을 그어 주세요.'
         })
       } finally {
         setOcrProgressHandler(null)

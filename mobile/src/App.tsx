@@ -96,7 +96,11 @@ export default function App() {
           {masking ? (
             <div className="mask-bar">
               <div className="mask-help">
-                <p>문질러 가리고, 벌려서 확대하세요.</p>
+                <p>
+                  가릴 글자 위에 선을 그어 주세요.
+                  <br />
+                  두 손가락으로 확대할 수 있습니다.
+                </p>
                 <TurnButtons className="mask-turn" />
               </div>
               <div className="colors" role="group" aria-label="가리는 색">
