@@ -11,9 +11,11 @@ import jpeg from 'jpeg-js'
 import { preview } from 'vite'
 import { connect, sleep } from '../../scripts/fontmatch-test/cdp.mjs'
 
+const port = Number(process.env.PORT ?? 5173)
+const debugPort = Number(process.env.DEBUG_PORT ?? 9378)
 const [pdf, photo] = process.argv.slice(2, 4).map((p) => resolve(p))
 // Set MOBILE_URL to check a deployed copy instead of the local build.
-const site = process.env.MOBILE_URL ?? 'http://localhost:5173/'
+const site = process.env.MOBILE_URL ?? `http://localhost:${port}/`
 const shots = process.argv[4] ?? join(tmpdir(), 'docuedit-mobile')
 mkdirSync(shots, { recursive: true })
 /** Colours (as #rrggbb) of the fully opaque pixels in the pictures placed on a saved PDF. */
@@ -35,16 +37,19 @@ async function inkIn(bytes) {
   return found
 }
 
-const server = await preview({ configFile: join(dirname(fileURLToPath(import.meta.url)), '..', 'vite.config.ts') })
+const server = process.env.MOBILE_URL
+  ? null
+  : await preview({ configFile: join(dirname(fileURLToPath(import.meta.url)), '..', 'vite.config.ts'), preview: { port } })
 const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(existsSync)
-const child = spawn(edge, ['--headless=new', '--remote-debugging-port=9378', '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'de-mobile-'))}`, site], { stdio: 'ignore' })
+const openUrl = site.endsWith('/') ? `${site}index.html` : site
+const child = spawn(edge, ['--headless=new', `--remote-debugging-port=${debugPort}`, '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'de-mobile-'))}`, openUrl], { stdio: 'ignore' })
 let failed = 0
 const report = (ok, name, detail = '') => {
   if (!ok) failed += 1
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail === '' ? '' : `  ${detail}`}`)
 }
 try {
-  const app = await connect(9378)
+  const app = await connect(debugPort)
   const outside = []
   const errors = []
   app.on((m) => {
@@ -85,15 +90,37 @@ try {
   }
   const masks = () => app.evaluate(`document.querySelectorAll('.page-sheet .mask').length`)
 
+  const pickTool = async (label) => {
+    await tap('편집')
+    await tap(label)
+  }
+
   console.log('bundle', await app.evaluate(`document.querySelector('script[src*=index-]')?.src.split('/').pop()`))
   await until('home', `document.body.innerText.includes('서류 열기')`)
+  report(await app.evaluate(`!document.body.innerText.includes('휴대폰 안에서만 처리합니다')`), 'start screen omits the privacy subtitle')
   await shot('1-home')
   await pick([pdf, photo])
   await until('opened', `document.querySelector('.count')?.textContent.includes('/ 2')`)
   await idle()
   report(true, 'opens a PDF and a photo as two pages')
+  const barLabels = await app.evaluate(`[...document.querySelectorAll('.tools button')].map((b) => b.textContent.trim())`)
+  report(barLabels.join(',') === '추가,편집,회전,페이지', 'bottom bar has four simple buttons', barLabels.join(' · '))
   await sleep(500)
   await shot('2-editor')
+
+  // Edit tray: opens with four tools, toggles off on 편집 again, closes on outside tap without turning the page.
+  await tap('편집')
+  await sleep(250)
+  const trayInfo = await app.evaluate(`[...document.querySelectorAll('.tray button')].map((b) => { const r = b.getBoundingClientRect(); return [b.textContent.trim(), Math.round(r.width), Math.round(r.height)] })`)
+  report(trayInfo.map(([n]) => n).join(',') === '가리기,텍스트,서명,보정' && trayInfo.every(([, w, h]) => w >= 48 && h >= 48), 'edit menu shows four finger-sized tools', trayInfo.map(([n, w, h]) => `${n}(${w}x${h})`).join(' '))
+  await shot('2-edit-menu')
+  await tap('편집')
+  await sleep(200)
+  report(await app.evaluate(`!document.querySelector('.tray')`), 'tapping 편집 again closes the menu')
+  await tap('편집')
+  await sleep(200)
+  await tapAt(350, 250)
+  report(await app.evaluate(`!document.querySelector('.tray') && document.querySelector('.count').textContent.replace(/\\s/g, '') === '1/2'`), 'tapping outside closes the menu without turning the page')
 
   // Turning pages: swipe, side tap, buttons, and no accidental turns.
   const count = () => app.evaluate(`document.querySelector('.count').textContent.replace(/\\s/g, '')`)
@@ -128,7 +155,7 @@ try {
   await tap('이전 쪽')
   report((await count()) === '1/2', 'the arrow goes back')
 
-  await tap('가리기')
+  await pickTool('가리기')
   await tap('다음 쪽')
   report((await count()) === '2/2', 'pages can be turned while masking')
   await tap('이전 쪽')
@@ -202,7 +229,7 @@ try {
   await tap('2쪽 보기')
   report((await masks()) === 3, 'photo page keeps its masks', await masks())
   await sleep(300)
-  await tap('가리기')
+  await pickTool('가리기')
   const name = await app.evaluate(`(() => { const r = document.querySelector('.page-sheet').getBoundingClientRect(); return [r.x + r.width * 0.09, r.x + r.width * 0.5, r.y + r.height * 0.4] })()`)
   await rub(...name)
   await touch('touchEnd')
@@ -231,7 +258,7 @@ try {
   }
   await tap('이전 쪽')
   const before = await masks()
-  await tap('텍스트')
+  await pickTool('텍스트')
   await sleep(300)
   report(await app.evaluate(`document.activeElement?.tagName === 'TEXTAREA' && document.querySelector('.at-top').getBoundingClientRect().bottom < innerHeight * 0.5`), 'typing starts at once, above where a keyboard opens')
   // Hangul the way a phone keyboard sends it: each syllable is rewritten while it is being composed.
@@ -271,7 +298,7 @@ try {
   t = (await items())[0]
   report(!t.selected && (await count()) === '1/2', 'tapping beside it only ends the selection')
 
-  await tap('서명')
+  await pickTool('서명')
   await sleep(300)
   const pad = await app.evaluate(`(() => { const r = document.querySelector('.pad canvas').getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })()`)
   const sign = async () => {
@@ -305,7 +332,7 @@ try {
   await touch('touchStart', [250, 250], [290, 250])
   for (let i = 1; i <= 8; i += 1) await touch('touchMove', [250 - i * 6, 250], [290 + i * 6, 250])
   await touch('touchEnd')
-  await tap('텍스트')
+  await pickTool('텍스트')
   await type('확대')
   await tap('페이지에 넣기')
   let z = (await items())[2]
@@ -328,13 +355,13 @@ try {
   await tap('되돌리기')
   report((await items()).length === 2 && (await masks()) === before, 'undo turns the page back with everything on it')
 
-  await tap('서명')
+  await pickTool('서명')
   await sleep(300)
   await tap('보관한 서명 넣기')
   report((await items()).length === 3, 'the kept signature can be used again')
   await shot('15-kept')
   await tap('삭제')
-  await tap('서명')
+  await pickTool('서명')
   await sleep(200)
   await tap('보관한 서명 지우기')
   report(await app.evaluate(`localStorage.getItem('docuedit.mobile.signature') === null && !document.querySelector('.kept')`), 'the kept signature can be removed from the phone')
@@ -352,7 +379,7 @@ try {
   }
   await app.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
   await sleep(300)
-  await tap('가리기')
+  await pickTool('가리기')
   await tapAt(...mid((await items())[0]))
   report(!(await items()).some((i) => i.selected), 'masking leaves text and signatures alone')
   await tap('완료')
@@ -384,11 +411,11 @@ try {
   await pick([pdf])
   await until('opened again', `document.querySelector('.count')?.textContent.includes('/ 1')`)
   await idle()
-  await tap('텍스트')
+  await pickTool('텍스트')
   await type('확인했습니다.\n아주 긴 문장을 넣어도 종이 밖으로 나가지 않고 다음 줄로 이어져야 합니다 그리고 저장한 파일도 화면과 같아야 합니다 abc 123')
   await tap('페이지에 넣기')
   await tap('완료')
-  await tap('서명')
+  await pickTool('서명')
   await sleep(300)
   await sign()
   await tap('페이지에 넣기')
@@ -454,7 +481,7 @@ try {
   await tap('완료')
 
   // White, the remembered colour, and the kept signature in another colour.
-  await tap('텍스트')
+  await pickTool('텍스트')
   await sleep(200)
   report(await app.evaluate(`Boolean(document.querySelector('.palette [aria-label="다른 색 직접 고르기"][aria-pressed=true]'))`), 'the last text colour is offered again')
   await tap('흰색')
@@ -462,7 +489,7 @@ try {
   await shot('22-white')
   report(await app.evaluate(`getComputedStyle(document.querySelector('.text-box')).backgroundColor !== 'rgb(255, 255, 255)' && document.body.innerText.includes('잘 보이지 않는 색')`), 'white text can be seen while typing')
   await tap('닫기')
-  await tap('서명')
+  await pickTool('서명')
   await sleep(300)
   report(await app.evaluate(`document.querySelector('.palette [aria-label=보라]').getAttribute('aria-pressed') === 'true'`), 'the last signature colour is offered again')
   await tap('흰색')
@@ -474,7 +501,7 @@ try {
   await app.evaluate(`document.querySelector('.check input').checked || document.querySelector('.check input').click()`)
   await tap('페이지에 넣기')
   await tap('삭제')
-  await tap('서명')
+  await pickTool('서명')
   await sleep(300)
   await tap('하늘')
   await sleep(300)
@@ -491,7 +518,7 @@ try {
   const fits = () => app.evaluate(`[...document.querySelectorAll('.item-bar button')].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().width >= 44) && document.documentElement.scrollWidth <= innerWidth`)
   report(await fits(), 'the text bar fits a 360px phone')
   await tap('완료')
-  await tap('서명')
+  await pickTool('서명')
   await sleep(300)
   await shot('25-narrow')
   report(await app.evaluate(`(() => { const s = document.querySelector('.sheet-body').getBoundingClientRect(); return s.height <= innerHeight * 0.88 + 1 && [...document.querySelectorAll('.palette button')].every((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44 }) })()`), 'signing fits a 360x640 phone without scrolling')
@@ -571,7 +598,7 @@ try {
   // Masked fresh on the corrected picture: the reference for masks carried through a correction.
   const spots = () => app.evaluate(`[...document.querySelectorAll('.page-sheet .mask')].map((m) => ['left', 'top', 'width', 'height'].map((k) => parseFloat(m.style[k])))`)
   const maskAll = async () => {
-    await tap('가리기')
+    await pickTool('가리기')
     await tap('자동으로 찾기')
     await tap('모든 페이지에서 찾아 가리기')
     await sleep(500)
@@ -586,12 +613,12 @@ try {
   await tap('되돌리기')
   report(Math.abs((await shape()) - 2680 / 3668) < 0.004 && (await masks()) === 0, 'one undo brings the photo back', (await shape()).toFixed(3))
   await maskAll()
-  await tap('텍스트')
+  await pickTool('텍스트')
   await sleep(300)
   await type('확인')
   await tap('페이지에 넣기')
   await tap('완료')
-  await tap('보정')
+  await pickTool('보정')
   await until('corners again', `document.querySelector('.corner') && !document.body.innerText.includes('찾는 중')`)
   await sleep(300)
   await shot('35-masked-corners')
@@ -612,7 +639,7 @@ try {
 
   // A page of a text PDF: warned about, cut, and saved as a picture without the words that were cut away.
   await tap('다음 쪽')
-  await tap('보정')
+  await pickTool('보정')
   await until('pdf corners', `document.querySelector('.corner') && !document.body.innerText.includes('찾는 중')`)
   report((await cornersNow()).every((c) => [0, 1].includes(c.u) && [0, 1].includes(c.v)), 'a PDF page starts from the whole page')
   for (const i of [2, 3]) {
@@ -635,8 +662,12 @@ try {
   for (const [width, height] of [[360, 640], [320, 568]]) {
     await app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
     await sleep(400)
+    await tap('편집')
+    await sleep(200)
     if (width === 360) await shot('40-narrow')
-    report(await app.evaluate(`[...document.querySelectorAll('.tools button')].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().width >= 43) && document.documentElement.scrollWidth <= innerWidth`), `seven tools fit a ${width}px phone`)
+    report(await app.evaluate(`[...document.querySelectorAll('.tools button, .tray button')].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().width >= 48 && b.getBoundingClientRect().height >= 48) && document.documentElement.scrollWidth <= innerWidth`), `toolbar and edit menu fit a ${width}px phone`)
+    await tap('편집')
+    await sleep(150)
   }
   await app.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
   await sleep(300)
@@ -672,7 +703,7 @@ try {
   report(errors.length === 0, 'no errors in the page', errors.join(' | '))
 } finally {
   child.kill()
-  await server.close()
+  if (server) await server.close()
 }
 console.log(failed ? `${failed} failed` : 'all passed')
 process.exit(failed ? 1 : 0)

@@ -10,7 +10,7 @@ import { ScanView, type ScanStep } from './ScanView'
 import { AutoMaskSheet, PagesSheet, PasswordSheet, SaveSheet, Sheet } from './Sheets'
 import { useApp } from './store'
 
-type Open = 'auto' | 'text' | 'edit' | 'color' | 'sign' | 'pages' | 'save' | 'leave' | null
+type Open = 'tools' | 'auto' | 'text' | 'edit' | 'color' | 'sign' | 'pages' | 'save' | 'leave' | null
 
 const icon = (d: string): ReactNode => (
   <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -19,6 +19,7 @@ const icon = (d: string): ReactNode => (
 )
 const ICONS = {
   add: icon('M12 5v14M5 12h14'),
+  edit: icon('M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5M18.5 3.5a2.1 2.1 0 0 1 3 3L12 16l-4 1 1-4Z'),
   mask: icon('M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M7 10h10v4H7z'),
   text: icon('M5 7V5h14v2M12 5v14M9 19h6'),
   sign: icon('M4 15l1-4L15 1l3 3L8 14zM4 20c3 0 3-2 6-2s3 2 6 2 3-1 4-1'),
@@ -51,12 +52,26 @@ export default function App() {
     if (!pages.length) {
       setMasking(false)
       setScan(null)
+      setOpen(null)
       return
     }
     const warn = (event: BeforeUnloadEvent): void => event.preventDefault()
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [pages.length])
+
+  useEffect(() => {
+    if (open !== 'tools') return
+    if (masking || item || scan) {
+      setOpen(null)
+      return
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, masking, item, scan])
 
   // Android's back button steps out one level at a time instead of dropping the work.
   const back = useRef<() => void>(() => undefined)
@@ -155,39 +170,79 @@ export default function App() {
           ) : item ? (
             <ItemBar item={item} page={page} onEdit={() => setOpen('edit')} onColor={() => setOpen('color')} />
           ) : (
-            <nav className="tools" aria-label="편집">
-              <button type="button" onClick={() => filePicker.current?.click()}>
-                {ICONS.add}
-                추가
-              </button>
-              <button type="button" onClick={() => {
-                  select(null)
-                  setMasking(true)
-                }}>
-                {ICONS.mask}
-                가리기
-              </button>
-              <button type="button" onClick={() => setOpen('text')}>
-                {ICONS.text}
-                텍스트
-              </button>
-              <button type="button" onClick={() => setOpen('sign')}>
-                {ICONS.sign}
-                서명
-              </button>
-              <button type="button" onClick={() => setScan('corners')}>
-                {ICONS.scan}
-                보정
-              </button>
-              <button type="button" onClick={() => void rotate()}>
-                {ICONS.rotate}
-                회전
-              </button>
-              <button type="button" onClick={() => setOpen('pages')}>
-                {ICONS.pages}
-                페이지
-              </button>
-            </nav>
+            <>
+              {open === 'tools' ? (
+                <>
+                  <div className="tray-backdrop" onClick={close} aria-hidden="true" />
+                  <div className="tray" role="group" aria-label="편집 기능">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(null)
+                        select(null)
+                        setMasking(true)
+                      }}
+                    >
+                      {ICONS.mask}
+                      가리기
+                    </button>
+                    <button type="button" onClick={() => setOpen('text')}>
+                      {ICONS.text}
+                      텍스트
+                    </button>
+                    <button type="button" onClick={() => setOpen('sign')}>
+                      {ICONS.sign}
+                      서명
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(null)
+                        setScan('corners')
+                      }}
+                    >
+                      {ICONS.scan}
+                      보정
+                    </button>
+                  </div>
+                </>
+              ) : null}
+              <nav className="tools" aria-label="도구">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(null)
+                    filePicker.current?.click()
+                  }}
+                >
+                  {ICONS.add}
+                  추가
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={open === 'tools'}
+                  aria-pressed={open === 'tools'}
+                  onClick={() => setOpen((now) => (now === 'tools' ? null : 'tools'))}
+                >
+                  {ICONS.edit}
+                  편집
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(null)
+                    void rotate()
+                  }}
+                >
+                  {ICONS.rotate}
+                  회전
+                </button>
+                <button type="button" onClick={() => setOpen('pages')}>
+                  {ICONS.pages}
+                  페이지
+                </button>
+              </nav>
+            </>
           )}
         </div>
       ) : (
@@ -201,7 +256,6 @@ export default function App() {
               <br />
               줄여서 보내세요.
             </h1>
-            <p>고른 파일은 이 휴대폰 안에서만 처리합니다.</p>
           </div>
           <div className="home-actions">
             <button type="button" className="primary" onClick={() => filePicker.current?.click()}>

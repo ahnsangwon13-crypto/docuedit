@@ -52,6 +52,7 @@ try {
   }
   const idle = () => until(`!document.querySelector('.busy-card')`, 120)
   const autoMask = async () => {
+    await press('편집')
     await press('가리기')
     await press('자동으로 찾기')
     await press('모든 페이지에서 찾아 가리기')
@@ -84,6 +85,7 @@ try {
     const openMs = Date.now() - opened
     const before = covered(await autoMask(), secrets, mapper(c.corners ?? [[0, 0], [1, 0], [1, 1], [0, 1]]))
     if (await app.evaluate(`document.querySelectorAll('.page-sheet .mask').length`)) await press('되돌리기')
+    await press('편집')
     await press('보정')
     await until(`document.querySelector('.corner') && !document.body.innerText.includes('찾는 중')`)
     await sleep(300)
@@ -95,7 +97,10 @@ try {
     const looks = {}
     if (secrets.length) {
       for (const [key, label] of [['none', '원래 색'], ['document', '깨끗하게'], ['bw', '흑백']]) {
-        if (!(await app.evaluate(`Boolean(document.querySelector('.scan'))`))) await press('보정')
+        if (!(await app.evaluate(`Boolean(document.querySelector('.scan'))`))) {
+          await press('편집')
+          await press('보정')
+        }
         await until(`document.querySelector('.corner') && !document.body.innerText.includes('찾는 중')`)
         if (!suggested && key === 'none') {
           looks.none = before

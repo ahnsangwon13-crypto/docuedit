@@ -51,10 +51,12 @@ async function redPixels(bytes, text = false) {
   return { total, rows }
 }
 
-const server = await preview({ configFile: join(dirname(fileURLToPath(import.meta.url)), '..', 'vite.config.ts') })
-const child = spawn(edge, ['--headless=new', '--remote-debugging-port=9379', '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'de-left-'))}`, 'http://localhost:5173/'], { stdio: 'ignore' })
+const port = Number(process.env.PORT ?? 5173)
+const debugPort = Number(process.env.DEBUG_PORT ?? 9379)
+const server = await preview({ configFile: join(dirname(fileURLToPath(import.meta.url)), '..', 'vite.config.ts'), preview: { port } })
+const child = spawn(edge, ['--headless=new', `--remote-debugging-port=${debugPort}`, '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'de-left-'))}`, `http://localhost:${port}/index.html`], { stdio: 'ignore' })
 try {
-  const app = await connect(9379)
+  const app = await connect(debugPort)
   await app.send('DOM.enable')
   await app.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
   const until = async (expr) => {
@@ -70,6 +72,8 @@ try {
   const { result: node } = await app.send('DOM.querySelector', { nodeId: result.root.nodeId, selector: '[data-testid=files]' })
   await app.send('DOM.setFileInputFiles', { files: [join(dir, 'red.pdf')], nodeId: node.nodeId })
   await until(`document.querySelector('.count') && !document.querySelector('.busy-card')`)
+  await press('편집')
+  await sleep(200)
   await press('가리기')
   await sleep(200)
   await press('자동으로 찾기')
