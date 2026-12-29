@@ -108,17 +108,20 @@ export default function App() {
 
           <PageView page={page} masking={masking} onEditText={() => setOpen('edit')} />
 
-          {!masking && !item && offers.includes(page.imageUrl) ? (
-            <div className="offer">
-              <p>{sheets[page.imageUrl] ? '사진 속 종이만 반듯하게 펼 수 있습니다.' : '그림자를 지우고 선명하게 할 수 있습니다.'}</p>
-              <button type="button" className="text-button" onClick={() => dismissOffer(page.imageUrl)}>
-                괜찮아요
-              </button>
-              <button type="button" className="save" onClick={() => setScan('corners')}>
-                보정하기
-              </button>
-            </div>
-          ) : null}
+          {/* Always there: Android's screen reader misses an offer that comes back with a page turn otherwise. */}
+          <div aria-live="polite">
+            {!masking && !item && offers.includes(page.imageUrl) ? (
+              <div className="offer">
+                <p>{sheets[page.imageUrl] ? '사진 속 종이만 반듯하게 펼 수 있습니다.' : '그림자를 지우고 선명하게 할 수 있습니다.'}</p>
+                <button type="button" className="text-button" onClick={() => dismissOffer(page.imageUrl)}>
+                  괜찮아요
+                </button>
+                <button type="button" className="save" onClick={() => setScan('corners')}>
+                  보정하기
+                </button>
+              </div>
+            ) : null}
+          </div>
 
           {masking ? (
             <div className="mask-bar">

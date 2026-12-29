@@ -104,7 +104,8 @@ await find('2쪽', 10)
 report(true, 'swiping turns the pages both ways')
 
 // Correcting the photo: offered, corners by finger, back one step at a time, undo, and again from the toolbar.
-await find(/종이만 반듯하게/, 10)
+// The phone can list new parts of the screen late.
+await find(/종이만 반듯하게/, 45)
 shot('20-offer')
 await tap('보정하기')
 await find(/찾은 종이입니다/, 40)
