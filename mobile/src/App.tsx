@@ -6,6 +6,7 @@ import { ColorSheet } from './ColorPicker'
 import { isItem } from './items'
 import { ItemBar, SignSheet, TextSheet } from './ItemViews'
 import { PageView, TurnButtons } from './PageView'
+import { ScanView, type ScanStep } from './ScanView'
 import { AutoMaskSheet, PagesSheet, PasswordSheet, SaveSheet, Sheet } from './Sheets'
 import { useApp } from './store'
 
@@ -21,6 +22,7 @@ const ICONS = {
   mask: icon('M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M7 10h10v4H7z'),
   text: icon('M5 7V5h14v2M12 5v14M9 19h6'),
   sign: icon('M4 15l1-4L15 1l3 3L8 14zM4 20c3 0 3-2 6-2s3 2 6 2 3-1 4-1'),
+  scan: icon('M7 4 4.5 19.5 19 20 18 5zM8.5 9l6 .4M8 13l6.800 .3'),
   rotate: icon('M20 11a8 8 0 1 0-2.3 6M20 5v6h-6'),
   pages: icon('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'),
   undo: icon('M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3'),
@@ -28,9 +30,10 @@ const ICONS = {
 }
 
 export default function App() {
-  const { pages, index, busy, toast, history, maskColor, setMaskColor, selected, select, openFiles, rotate, undo, reset, setToast } = useApp()
+  const { pages, index, busy, toast, history, maskColor, setMaskColor, selected, select, sheets, offers, dismissOffer, openFiles, rotate, undo, reset, setToast } = useApp()
   const [open, setOpen] = useState<Open>(null)
   const [masking, setMasking] = useState(false)
+  const [scan, setScan] = useState<ScanStep | null>(null)
   const filePicker = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
   const close = useCallback(() => setOpen(null), [])
@@ -47,6 +50,7 @@ export default function App() {
   useEffect(() => {
     if (!pages.length) {
       setMasking(false)
+      setScan(null)
       return
     }
     const warn = (event: BeforeUnloadEvent): void => event.preventDefault()
@@ -60,6 +64,7 @@ export default function App() {
     if (getPasswordPromptState()) cancelPdfPassword()
     else if (busy) return
     else if (open) setOpen(null)
+    else if (scan) setScan(scan === 'look' ? 'corners' : null)
     else if (item) select(null)
     else if (masking) setMasking(false)
     else if (pages.length) setOpen('leave')
@@ -82,7 +87,9 @@ export default function App() {
       <input ref={filePicker} data-testid="files" type="file" hidden multiple accept="application/pdf,image/*" onChange={picked} />
       <input ref={camera} type="file" hidden accept="image/*" capture="environment" onChange={picked} />
 
-      {page ? (
+      {page && scan ? (
+        <ScanView key={page.imageUrl} page={page} step={scan} setStep={setScan} onClose={() => setScan(null)} />
+      ) : page ? (
         <div className="editor">
           <header className="top">
             <button type="button" className="icon-button" onClick={() => setOpen('leave')} aria-label="처음으로">
@@ -100,6 +107,18 @@ export default function App() {
           </header>
 
           <PageView page={page} masking={masking} onEditText={() => setOpen('edit')} />
+
+          {!masking && !item && offers.includes(page.imageUrl) ? (
+            <div className="offer">
+              <p>{sheets[page.imageUrl] ? '사진 속 종이만 반듯하게 펼 수 있습니다.' : '그림자를 지우고 선명하게 할 수 있습니다.'}</p>
+              <button type="button" className="text-button" onClick={() => dismissOffer(page.imageUrl)}>
+                괜찮아요
+              </button>
+              <button type="button" className="save" onClick={() => setScan('corners')}>
+                보정하기
+              </button>
+            </div>
+          ) : null}
 
           {masking ? (
             <div className="mask-bar">
@@ -152,6 +171,10 @@ export default function App() {
               <button type="button" onClick={() => setOpen('sign')}>
                 {ICONS.sign}
                 서명
+              </button>
+              <button type="button" onClick={() => setScan('corners')}>
+                {ICONS.scan}
+                보정
               </button>
               <button type="button" onClick={() => void rotate()}>
                 {ICONS.rotate}

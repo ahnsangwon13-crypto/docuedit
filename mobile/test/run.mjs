@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { decodePDFRawStream, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib'
+import jpeg from 'jpeg-js'
 import { preview } from 'vite'
 import { connect, sleep } from '../../scripts/fontmatch-test/cdp.mjs'
 
@@ -509,6 +510,163 @@ try {
   report(kept.includes('850315-1234567'), 'signing an unmasked PDF keeps its own text')
   const ink = await inkIn(plain)
   report((ink.get('#0a7f8c') ?? 0) > 300 && (ink.get('#7c3aed') ?? 0) > 1000 && !ink.has('#111827'), 'the saved PDF has exactly the chosen colours', [...ink].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${c}:${n}`).join(' '))
+  // Correcting a photo: suggestion, corners by finger, looks, overlays, undo, and what the saved file holds.
+  await tap('닫기')
+  await tap('처음으로')
+  await tap('작업 지우고 나가기')
+  await pick([photo, pdf])
+  await until('opened for correction', `document.querySelector('.count')?.textContent.includes('/ 2')`)
+  await idle()
+  await sleep(300)
+  await shot('30-offer')
+  report(await app.evaluate(`document.querySelector('.offer')?.textContent.includes('종이만 반듯하게')`), 'a photo with a sheet in it is offered a correction')
+  await tap('보정하기')
+  await until('corners', `document.body.innerText.includes('찾은 종이입니다')`)
+  await sleep(300)
+  const cornersNow = () => app.evaluate(`[...document.querySelectorAll('.corner')].map((b) => { const r = b.getBoundingClientRect(); return { u: +b.dataset.x, v: +b.dataset.y, x: r.x + r.width / 2, y: r.y + r.height / 2, size: r.width } })`)
+  const suggested = await cornersNow()
+  await shot('31-corners')
+  report(suggested.length === 4 && suggested.every((c) => c.size >= 48 && Math.min(c.u, 1 - c.u) > 0.02 && Math.min(c.u, 1 - c.u) < 0.1), 'the paper is suggested, with finger-sized corners', suggested.map((c) => c.u.toFixed(3) + ',' + c.v.toFixed(3)).join(' '))
+  const [c0] = suggested
+  await touch('touchStart', [c0.x + 14, c0.y + 16])
+  for (let i = 1; i <= 8; i += 1) await touch('touchMove', [c0.x + 14 + i * 5, c0.y + 16 + i * 6])
+  await sleep(150)
+  await shot('32-dragging')
+  report(await app.evaluate(`Boolean(document.querySelector('.lens'))`), 'a magnified view shows the corner while it is dragged')
+  await touch('touchEnd')
+  await sleep(200)
+  const pulledIn = (await cornersNow())[0]
+  report(Math.abs(pulledIn.x - c0.x - 40) < 3 && Math.abs(pulledIn.y - c0.y - 48) < 3, 'the corner follows the finger', `${Math.round(pulledIn.x - c0.x)}, ${Math.round(pulledIn.y - c0.y)}`)
+  const [far] = [(await cornersNow())[2]]
+  await touch('touchStart', [pulledIn.x, pulledIn.y])
+  for (let i = 1; i <= 8; i += 1) await touch('touchMove', [pulledIn.x + ((far.x + 40 - pulledIn.x) * i) / 8, pulledIn.y + ((far.y + 40 - pulledIn.y) * i) / 8])
+  await touch('touchEnd')
+  await sleep(200)
+  const held = await cornersNow()
+  report(held[0].x < far.x - 5 && held[0].y < far.y - 5, 'corners cannot be crossed')
+  await tap('전체 사용')
+  report((await cornersNow())[0].u === 0, 'the whole picture can be used')
+  await tap('찾은 종이로')
+  report(Math.abs((await cornersNow())[0].u - c0.u) < 0.001, 'the suggestion can be brought back')
+  await tap('다음')
+  await until('look', `document.querySelector('.page-sheet[data-look=document]')`)
+  await sleep(300)
+  await shot('33-look')
+  await tap('흑백')
+  await until('bw', `document.querySelector('.page-sheet[data-look=bw]')`)
+  report(await app.evaluate(`(async () => { const i = document.querySelector('.page-sheet img'); const b = await createImageBitmap(await (await fetch(i.src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); const d = c.getImageData(0, 0, b.width, b.height).data; let tint = 0; for (let k = 0; k < d.length; k += 4) if (Math.abs(d[k] - d[k + 2]) > 12) tint += 1; return tint < d.length / 4000 })()`), 'black and white has no colour')
+  await tap('보정 전 보기')
+  report(await app.evaluate(`document.querySelector('.page-sheet').dataset.look === 'before'`), 'before and after can be compared')
+  await tap('깨끗하게')
+  await until('document', `document.querySelector('.page-sheet[data-look=document]')`)
+  await tap('적용')
+  await sleep(200)
+  await idle()
+  const shape = () => app.evaluate(`(() => { const r = document.querySelector('.page-sheet').getBoundingClientRect(); return r.width / r.height })()`)
+  await sleep(300)
+  await shot('34-corrected')
+  report(Math.abs((await shape()) - 1191 / 1684) < 0.004, 'the corrected page has A4 proportions', (await shape()).toFixed(3))
+  report(await app.evaluate(`!document.querySelector('.offer')`), 'the offer goes away once used')
+  // Masked fresh on the corrected picture: the reference for masks carried through a correction.
+  const spots = () => app.evaluate(`[...document.querySelectorAll('.page-sheet .mask')].map((m) => ['left', 'top', 'width', 'height'].map((k) => parseFloat(m.style[k])))`)
+  const maskAll = async () => {
+    await tap('가리기')
+    await tap('자동으로 찾기')
+    await tap('모든 페이지에서 찾아 가리기')
+    await sleep(500)
+    await idle(120)
+    await tap('완료')
+    await sleep(200)
+  }
+  await maskAll()
+  const fresh = await spots()
+  report(fresh.length === 3, 'numbers are found on the corrected picture', fresh.length)
+  await tap('되돌리기')
+  await tap('되돌리기')
+  report(Math.abs((await shape()) - 2680 / 3668) < 0.004 && (await masks()) === 0, 'one undo brings the photo back', (await shape()).toFixed(3))
+  await maskAll()
+  await tap('텍스트')
+  await sleep(300)
+  await type('확인')
+  await tap('페이지에 넣기')
+  await tap('완료')
+  await tap('보정')
+  await until('corners again', `document.querySelector('.corner') && !document.body.innerText.includes('찾는 중')`)
+  await sleep(300)
+  await shot('35-masked-corners')
+  await tap('다음')
+  await until('look again', `document.querySelector('.page-sheet[data-look=document]')`)
+  await sleep(200)
+  await shot('36-masked-look')
+  await tap('적용')
+  await sleep(200)
+  await idle()
+  await sleep(300)
+  const carried = await spots()
+  await shot('37-masked-corrected')
+  const hides = ([l, t, w, h]) => carried.some(([a, b, c, d]) => a <= l + 0.6 && b <= t + h * 0.3 && a + c >= l + w - 0.6 && b + d >= t + h * 0.7)
+  report(carried.length === 3 && fresh.every(hides), 'masks stay on their numbers through a correction', JSON.stringify({ fresh: fresh[0], carried: carried[0] }))
+  const [word1] = await items()
+  report(word1?.text === '확인' && word1.inside && Math.abs(word1.u - 0.5) < 0.05, 'text keeps its place and stays on the paper')
+
+  // A page of a text PDF: warned about, cut, and saved as a picture without the words that were cut away.
+  await tap('다음 쪽')
+  await tap('보정')
+  await until('pdf corners', `document.querySelector('.corner') && !document.body.innerText.includes('찾는 중')`)
+  report((await cornersNow()).every((c) => [0, 1].includes(c.u) && [0, 1].includes(c.v)), 'a PDF page starts from the whole page')
+  for (const i of [2, 3]) {
+    const c = (await cornersNow())[i]
+    await touch('touchStart', [c.x, c.y])
+    for (let k = 1; k <= 6; k += 1) await touch('touchMove', [c.x, c.y - k * 45])
+    await touch('touchEnd')
+    await sleep(150)
+  }
+  await tap('다음')
+  await sleep(600)
+  await shot('38-pdf-look')
+  report(await app.evaluate(`document.body.innerText.includes('글자는 그림이 되어')`), 'a text PDF warns that its words become a picture')
+  await until('pdf look', `document.querySelector('.page-sheet[data-look=none]')`)
+  await tap('적용')
+  await sleep(200)
+  await idle()
+  await sleep(300)
+  await shot('39-pdf-cut')
+  for (const [width, height] of [[360, 640], [320, 568]]) {
+    await app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
+    await sleep(400)
+    if (width === 360) await shot('40-narrow')
+    report(await app.evaluate(`[...document.querySelectorAll('.tools button')].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().width >= 43) && document.documentElement.scrollWidth <= innerWidth`), `seven tools fit a ${width}px phone`)
+  }
+  await app.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+  await sleep(300)
+  await app.evaluate('window.shared = null')
+  await tap('저장')
+  await tap('2쪽을 PDF로 만들기')
+  await until('made', `document.body.innerText.includes('PDF를 만들었습니다')`, 60)
+  await tap('보내기')
+  await until('shared', 'window.shared')
+  const corrected = Buffer.from(await app.evaluate('window.shared'), 'base64')
+  writeFileSync(join(shots, 'corrected.pdf'), corrected)
+  const correctedDoc = await getDocument({ data: new Uint8Array(corrected), verbosity: 0 }).promise
+  let words = ''
+  for (let i = 1; i <= correctedDoc.numPages; i += 1) words += (await (await correctedDoc.getPage(i)).getTextContent()).items.map((x) => x.str).join('')
+  const [, , pw, ph] = (await correctedDoc.getPage(1)).view
+  report(words === '' && Math.abs(pw / ph - 595 / 842) < 0.004, 'the saved pages are the corrected pictures, with no words from the original', `${Math.round(pw)}x${Math.round(ph)}pt, ${Math.round(corrected.length / 1024)}KB`)
+  // The desk is brown: any of it left in the photo's picture came from outside the paper. The PDF page is not
+  // counted, because small text drawn on screen has coloured edges of its own.
+  let desk = -1
+  let pictures = 0
+  for (const [, obj] of (await PDFDocument.load(corrected)).context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream) || obj.dict.lookup(PDFName.of('Filter')) !== PDFName.of('DCTDecode')) continue
+    pictures += 1
+    if (pictures > 1) continue
+    const { data, width, height } = jpeg.decode(obj.contents, { useTArray: true, maxMemoryUsageInMB: 1024 })
+    let n = 0
+    for (let k = 0; k < data.length; k += 4) if (data[k] - data[k + 2] > 28 && data[k] < 175) n += 1
+    desk = Math.max(desk, n / (width * height))
+  }
+  report(pictures === 2 && desk >= 0 && desk < 0.0005, 'nothing from outside the crop is in the saved file', `${pictures} pictures, desk colour ${(desk * 100).toFixed(3)}%`)
+
   report(outside.length === 0, 'nothing is requested from another site', outside.join(', '))
   report(errors.length === 0, 'no errors in the page', errors.join(' | '))
 } finally {

@@ -6,11 +6,13 @@ import { recognizePage, setOcrProgressHandler } from '../../src/renderer/src/lib
 import { forgetPdfPage, registerRotatedPage } from '../../src/renderer/src/lib/pdfSource'
 import { makePiiMaskOverlays } from '../../src/renderer/src/lib/piiMask'
 import { forgetThumbnail } from '../../src/renderer/src/lib/thumbs'
+import { enhancePageImage, type QuadCorners, type ScanFilter } from '../../src/renderer/src/lib/scanEnhance'
 import { DEFAULT_FONT } from '../../src/renderer/src/lib/textMetrics'
 import type { EraseOverlay, OcrWord, PageItem, PiiKind } from '../../src/renderer/src/types'
 import { lastColor, recolour, rememberColor } from './colors'
 import { forgetFiles } from './deliver'
 import { fitItem, isItem, readyForPdf, TEXT_SIZE, turnItem, type Item, type SavedSignature } from './items'
+import { carryOverlays, isWhole, scannedSize, suggestCorners } from './scan'
 import { snapStroke, strokeBox, type Box, type Stroke } from './snap'
 
 /** A4's long edge in page units (PDF points x 2), so photos come out as normal-sized pages. */
@@ -66,6 +68,12 @@ interface State {
   removeOverlay: (id: string) => void
   autoMask: (kinds: PiiKind[]) => Promise<void>
   rotate: () => Promise<void>
+  /** Sheets found in newly opened photos, by page image; null when none was found. */
+  sheets: Record<string, QuadCorners | null>
+  /** Photos whose correction is still on offer. */
+  offers: string[]
+  dismissOffer: (imageUrl: string) => void
+  applyScan: (page: PageItem, corners: QuadCorners, look: ScanFilter) => Promise<void>
   removePage: (id: string) => void
   reorder: (ids: string[]) => void
   undo: () => void
@@ -225,6 +233,8 @@ export const useApp = create<State>((set, get) => {
     toast: null,
     history: [],
     settling: [],
+    sheets: {},
+    offers: [],
     maskColor: savedColor(),
 
     setMaskColor: (maskColor) => {
@@ -240,6 +250,7 @@ export const useApp = create<State>((set, get) => {
       if (!files.length || get().busy) return
       const added: PageItem[] = []
       const problems: string[] = []
+      const sheets: Record<string, QuadCorners | null> = {}
       set({ busy: '불러오는 중' })
       for (const file of files) {
         try {
@@ -247,7 +258,9 @@ export const useApp = create<State>((set, get) => {
             await streamPdfPages(file, (busy) => set({ busy }), (page) => added.push(page))
           } else {
             set({ busy: `${file.name} 불러오는 중` })
-            added.push(await photoToPage(file))
+            const page = await photoToPage(file)
+            added.push(page)
+            sheets[page.imageUrl] = await suggestCorners(page)
           }
         } catch (error) {
           problems.push(error instanceof Error ? error.message : `${file.name} 파일을 열지 못했습니다.`)
@@ -255,6 +268,7 @@ export const useApp = create<State>((set, get) => {
       }
       const { pages } = get()
       if (added.length) commit([...pages, ...added], pages.length)
+      set({ sheets: { ...get().sheets, ...sheets }, offers: [...get().offers, ...Object.keys(sheets)] })
       set({ busy: null, toast: problems[0] ?? null })
       if (!pages.length) set({ history: [] })
     },
@@ -371,6 +385,49 @@ export const useApp = create<State>((set, get) => {
       }
     },
 
+    dismissOffer: (imageUrl) => set({ offers: get().offers.filter((url) => url !== imageUrl) }),
+
+    applyScan: async (page, corners, look) => {
+      if (get().busy) return
+      get().dismissOffer(page.imageUrl)
+      if (isWhole(corners) && look === 'none') {
+        set({ toast: '바뀐 것이 없습니다.' })
+        return
+      }
+      set({ busy: '보정하는 중', selected: null })
+      try {
+        while (get().settling.length) await new Promise((resolve) => setTimeout(resolve, 30))
+        // Lets the message appear before the picture work keeps the screen busy.
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        const next = await enhancePageImage(page.imageUrl, { filter: look, brightness: 0, contrast: 0, corners })
+        const current = get().pages.find((item) => item.id === page.id)
+        if (current?.imageUrl !== page.imageUrl) {
+          URL.revokeObjectURL(next.url)
+          return
+        }
+        const size = scannedSize(current, corners, next.width, next.height)
+        commit(
+          patchPage(page.id, (item) => ({
+            ...item,
+            // Not registered as a PDF page, so saving uses this picture and never the original page.
+            imageUrl: next.url,
+            ...size,
+            overlays: carryOverlays(item, corners, size),
+            ocrWords: undefined,
+            ocrText: undefined,
+            ocrSource: undefined,
+            ocrRevision: undefined,
+            ocrUserFixed: undefined
+          }))
+        )
+        set({ toast: current.overlays.some((o) => o.type === 'erase') ? '보정했습니다. 가린 곳이 맞는지 확인해 주세요.' : '보정했습니다.' })
+      } catch {
+        set({ toast: '보정하지 못했습니다. 다시 시도해 주세요.' })
+      } finally {
+        set({ busy: null })
+      }
+    },
+
     removePage: (id) => {
       const { pages, index } = get()
       const at = pages.findIndex((page) => page.id === id)
@@ -415,7 +472,7 @@ export const useApp = create<State>((set, get) => {
 
     reset: () => {
       const { pages, history } = get()
-      set({ pages: [], history: [], index: 0, toast: null, selected: null })
+      set({ pages: [], history: [], index: 0, toast: null, selected: null, sheets: {}, offers: [] })
       forgetFiles()
       release([...pages, ...history.flat()])
     },

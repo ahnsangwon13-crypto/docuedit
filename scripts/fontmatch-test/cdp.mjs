@@ -64,7 +64,9 @@ export async function connect(port = Number(process.env.FONTMATCH_PORT) || 9334)
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk })
   }
   const screenshot = async (file) => {
-    const r = await send('Page.captureScreenshot', { format: 'png' })
+    // A busy computer can miss the time limit; the picture can simply be taken again.
+    let r = {}
+    for (let i = 0; i < 4 && !r.result?.data; i += 1) r = await send('Page.captureScreenshot', { format: 'png' })
     const { writeFileSync } = await import('node:fs')
     writeFileSync(file, Buffer.from(r.result.data, 'base64'))
   }
