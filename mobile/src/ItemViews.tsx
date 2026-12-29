@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { fontStack, TEXT_PAD_X } from '../../src/renderer/src/lib/textMetrics'
 import type { PageItem } from '../../src/renderer/src/types'
-import { drawPen, keepSignature, penToSignature, savedSignature, scaleItem, TEXT_COLORS, textLines, type Item, type Pen } from './items'
+import { ColorPicker, PaleHint } from './ColorPicker'
+import { isPale, lastColor, recolour, rememberColor } from './colors'
+import { drawPen, keepSignature, penToSignature, savedSignature, scaleItem, textLines, type Item, type Pen } from './items'
 import { Sheet } from './Sheets'
 import { useApp } from './store'
 
@@ -20,7 +22,7 @@ export function ItemShape({ item, page }: { item: Item; page: PageItem }) {
 }
 
 /** Replaces the toolbar while text or a signature is selected. Same height, so the page does not jump. */
-export function ItemBar({ item, page, onEdit }: { item: Item; page: PageItem; onEdit: () => void }) {
+export function ItemBar({ item, page, onEdit, onColor }: { item: Item; page: PageItem; onEdit: () => void; onColor: () => void }) {
   const { updateItem, removeOverlay, select } = useApp()
   const text = item.type === 'text'
   return (
@@ -36,6 +38,9 @@ export function ItemBar({ item, page, onEdit }: { item: Item; page: PageItem; on
       <button type="button" onClick={() => updateItem(scaleItem(item, 1.15, page))}>
         크게
       </button>
+      <button type="button" onClick={onColor}>
+        색
+      </button>
       <button type="button" className="remove" onClick={() => removeOverlay(item.id)}>
         삭제
       </button>
@@ -43,19 +48,6 @@ export function ItemBar({ item, page, onEdit }: { item: Item; page: PageItem; on
         완료
       </button>
     </nav>
-  )
-}
-
-function Colors({ value, onChange, choices }: { value: string; onChange: (color: string) => void; choices: [string, string][] }) {
-  return (
-    <div className="colors" role="group" aria-label="색" style={{ gridTemplateColumns: `repeat(${choices.length}, 1fr)` }}>
-      {choices.map(([name, color]) => (
-        <button key={color} type="button" aria-pressed={value === color} onPointerDown={(event) => event.preventDefault()} onClick={() => onChange(color)}>
-          <i style={{ background: color, borderColor: color }} />
-          {name}
-        </button>
-      ))}
-    </div>
   )
 }
 
@@ -78,8 +70,9 @@ export function TextSheet({ item, onClose }: { item: Item | null; onClose: () =>
   }
   return (
     <Sheet title={editing ? '텍스트 고치기' : '텍스트 입력'} onClose={onClose} place="top">
-      <textarea ref={box} className="text-box" rows={3} maxLength={2000} value={text} placeholder="내용을 입력하세요" aria-label="내용" style={{ color }} onChange={(event) => setText(event.target.value)} />
-      <Colors value={color} onChange={setColor} choices={TEXT_COLORS} />
+      <textarea ref={box} className="text-box" rows={3} maxLength={2000} value={text} placeholder="내용을 입력하세요" aria-label="내용" style={{ color, background: isPale(color) ? '#6b7684' : undefined }} onChange={(event) => setText(event.target.value)} />
+      <ColorPicker value={color} onChange={setColor} />
+      <PaleHint color={color} />
       <button type="button" className="primary" disabled={!editing && !text.trim()} onClick={done}>
         {editing ? '고치기 완료' : '페이지에 넣기'}
       </button>
@@ -93,7 +86,19 @@ export function SignSheet({ onClose }: { onClose: () => void }) {
   const { addSignature, setToast } = useApp()
   const [kept, setKept] = useState(savedSignature)
   const [keep, setKeep] = useState(Boolean(kept))
-  const [color, setColor] = useState(TEXT_COLORS[0][1])
+  const [color, setColor] = useState(() => lastColor('sign'))
+  /** The kept signature in a newly chosen colour; until one is chosen it is shown as it was kept. */
+  const [shown, setShown] = useState(kept)
+  const recent = useRef(0)
+  const choose = (next: string): void => {
+    setColor(next)
+    if (!kept) return
+    const turn = (recent.current += 1)
+    void recolour(kept.dataUrl, next).then(
+      (dataUrl) => turn === recent.current && setShown({ ...kept, dataUrl, color: next }),
+      () => undefined
+    )
+  }
   const [pen, setPen] = useState<Pen>([])
   const pad = useRef<HTMLCanvasElement>(null)
   const finger = useRef<number | null>(null)
@@ -143,23 +148,28 @@ export function SignSheet({ onClose }: { onClose: () => void }) {
   const done = (): void => {
     const signature = penToSignature(pen, PEN_WIDTH, color)
     if (keep && !keepSignature(signature)) setToast('서명을 휴대폰에 보관하지 못했습니다. 이번 서류에는 넣었습니다.')
+    rememberColor('sign', color)
     addSignature(signature)
     onClose()
   }
 
   return (
     <Sheet title="서명하기" onClose={onClose} place="steady">
-      {kept ? (
-        <div className="kept">
+      {kept && shown ? (
+        <div className={isPale(shown.color ?? '#111827') ? 'kept dark' : 'kept'}>
           <button
             type="button"
             aria-label="보관한 서명 넣기"
             onClick={() => {
-              addSignature(kept)
+              if (shown !== kept) {
+                keepSignature(shown)
+                rememberColor('sign', color)
+              }
+              addSignature(shown)
               onClose()
             }}
           >
-            <img src={kept.dataUrl} alt="" draggable={false} />
+            <img src={shown.dataUrl} alt="" draggable={false} />
             <span>이 서명 넣기</span>
           </button>
           <button
@@ -176,7 +186,7 @@ export function SignSheet({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       ) : null}
-      <div className="pad">
+      <div className={isPale(color) ? 'pad dark' : 'pad'}>
         <canvas ref={pad} aria-label="서명 그리는 곳" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
         {pen.length ? (
           <button type="button" className="text-button" onClick={() => setPen([])}>
@@ -186,7 +196,8 @@ export function SignSheet({ onClose }: { onClose: () => void }) {
           <p>여기에 손가락으로 서명하세요</p>
         )}
       </div>
-      <Colors value={color} onChange={setColor} choices={TEXT_COLORS.slice(0, 2)} />
+      <ColorPicker value={color} onChange={choose} />
+      <PaleHint color={color} />
       <label className="check">
         <input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} />
         다음에도 쓰도록 이 휴대폰에 보관

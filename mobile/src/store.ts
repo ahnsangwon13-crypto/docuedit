@@ -8,8 +8,9 @@ import { makePiiMaskOverlays } from '../../src/renderer/src/lib/piiMask'
 import { forgetThumbnail } from '../../src/renderer/src/lib/thumbs'
 import { DEFAULT_FONT } from '../../src/renderer/src/lib/textMetrics'
 import type { EraseOverlay, OcrWord, PageItem, PiiKind } from '../../src/renderer/src/types'
+import { lastColor, recolour, rememberColor } from './colors'
 import { forgetFiles } from './deliver'
-import { fitItem, isItem, readyForPdf, TEXT_COLORS, TEXT_SIZE, turnItem, type Item, type SavedSignature } from './items'
+import { fitItem, isItem, readyForPdf, TEXT_SIZE, turnItem, type Item, type SavedSignature } from './items'
 import { snapStroke, strokeBox, type Box, type Stroke } from './snap'
 
 /** A4's long edge in page units (PDF points x 2), so photos come out as normal-sized pages. */
@@ -46,6 +47,7 @@ interface State {
   editText: (id: string, text: string, color: string) => void
   addSignature: (signature: SavedSignature) => void
   updateItem: (item: Item) => void
+  setItemColor: (id: string, color: string) => Promise<void>
   maskColor: MaskColor
   setMaskColor: (color: MaskColor) => void
   pages: PageItem[]
@@ -160,7 +162,7 @@ export const useApp = create<State>((set, get) => {
 
   return {
     selected: null,
-    textColor: TEXT_COLORS[0][1],
+    textColor: lastColor('text'),
 
     select: (selected) => set({ selected }),
 
@@ -169,6 +171,7 @@ export const useApp = create<State>((set, get) => {
       const text = raw.replace(/\r/g, '').replace(/\t/g, '    ').trimEnd()
       if (!page || !text.trim()) return
       set({ textColor: color })
+      rememberColor('text', color)
       const box = { id: crypto.randomUUID(), type: 'text' as const, x: 0, y: 0, width: 0, height: 0, text, fontSize: TEXT_SIZE, fontFamily: DEFAULT_FONT, bold: false, color, fillBg: false }
       place(page, fitItem(box, page))
     },
@@ -179,15 +182,36 @@ export const useApp = create<State>((set, get) => {
       if (item?.type !== 'text') return
       const text = raw.replace(/\r/g, '').replace(/\t/g, '    ').trimEnd()
       set({ textColor: color })
+      rememberColor('text', color)
       if (!text.trim()) get().removeOverlay(id)
       else if (text !== item.text || color !== item.color) get().updateItem(fitItem({ ...item, text, color }, page))
     },
 
-    addSignature: ({ dataUrl, width, height }) => {
+    addSignature: ({ dataUrl, width, height, color }) => {
       const page = get().pages[get().index]
       if (!page) return
       const size = Math.min((page.width * 0.3) / width, (page.height * 0.12) / height)
-      place(page, { id: crypto.randomUUID(), type: 'signature', x: 0, y: 0, width: width * size, height: height * size, dataUrl })
+      place(page, { id: crypto.randomUUID(), type: 'signature', x: 0, y: 0, width: width * size, height: height * size, dataUrl, color })
+    },
+
+    setItemColor: async (id, color) => {
+      const page = get().pages[get().index]
+      const find = (): Item | undefined => get().pages.find((p) => p.id === page?.id)?.overlays.filter(isItem).find((o) => o.id === id)
+      const before = find()
+      if (!page || !before || before.color === color) return
+      const dataUrl = before.type === 'signature' ? await recolour(before.dataUrl, color).catch(() => null) : ''
+      // Looked up again, because it may have been moved or removed while the drawing was repainted.
+      const item = find()
+      if (!item) return
+      if (dataUrl === null) {
+        set({ toast: '색을 바꾸지 못했습니다. 다시 시도해 주세요.' })
+        return
+      }
+      const kind = item.type === 'text' ? 'text' : 'sign'
+      rememberColor(kind, color)
+      if (kind === 'text') set({ textColor: color })
+      const next: Item = item.type === 'text' ? { ...item, color } : { ...item, color, dataUrl }
+      commit(patchPage(page.id, (now) => ({ ...now, overlays: now.overlays.map((o) => (o.id === id ? next : o)) })))
     },
 
     updateItem: (item) => {

@@ -2,7 +2,7 @@ import { baselineOffset, DEFAULT_FONT, measureTextWidth, TEXT_LINE_HEIGHT, TEXT_
 import type { Overlay, PageItem, SignatureOverlay, TextOverlay } from '../../src/renderer/src/types'
 
 /** What the user puts on a page and can move around: typed text and signatures. */
-export type Item = TextOverlay | SignatureOverlay
+export type Item = TextOverlay | (SignatureOverlay & { color?: string })
 export const isItem = (overlay: Overlay | undefined): overlay is Item => overlay?.type === 'text' || overlay?.type === 'signature'
 
 type Sheet = Pick<PageItem, 'width' | 'height'>
@@ -12,12 +12,6 @@ export const TEXT_SIZE = 28
 const MIN_TEXT = 12
 const MAX_TEXT = 160
 const MIN_SIGNATURE = 40
-
-export const TEXT_COLORS: [string, string][] = [
-  ['검정', '#111827'],
-  ['파랑', '#1d4ed8'],
-  ['빨강', '#d92d3a']
-]
 
 /** Breaks text the way the PDF export does: at any character, once a line is wider than `room`. */
 function wrap(text: string, fontSize: number, room: number): string[] {
@@ -96,6 +90,7 @@ export function readyForPdf(page: PageItem): PageItem {
 }
 
 export interface SavedSignature {
+  color?: string
   dataUrl: string
   width: number
   height: number
@@ -169,5 +164,5 @@ export function penToSignature(pen: Pen, width: number, color: string): SavedSig
   ctx.scale(scale, scale)
   ctx.translate(-left, -top)
   drawPen(ctx, pen, width, color)
-  return { dataUrl: canvas.toDataURL('image/png'), width: w, height: h }
+  return { dataUrl: canvas.toDataURL('image/png'), width: w, height: h, color }
 }

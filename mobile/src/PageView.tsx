@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Overlay, PageItem } from '../../src/renderer/src/types'
 import { RUB_WIDTH } from './snap'
+import { isPale } from './colors'
 import { isItem, scaleItem, fitItem, type Item } from './items'
 import { ItemShape } from './ItemViews'
 import { useApp, viewCenter } from './store'
@@ -128,6 +129,16 @@ export function PageView({ page, masking, onEditText }: { page: PageItem; maskin
     return { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }
   }
 
+  /** The item after the finger moved this far on screen, dragging it or its corner. */
+  const pulled = (item: Item, grip: boolean, dx: number, dy: number): Item => {
+    const unit = fit * view.zoom
+    if (!grip) return fitItem({ ...item, x: item.x + dx / unit, y: item.y + dy / unit }, page)
+    const { width: w, height: h } = item
+    // How far the corner was pulled along the diagonal.
+    const grow = ((dx / unit) * w + (dy / unit) * h) / (w * w + h * h)
+    return scaleItem(item, Math.max(0.05, 1 + grow), page)
+  }
+
   const down = (event: PointerEvent): void => {
     if ((event.target as Element).closest('button')) return
     area.current?.setPointerCapture(event.pointerId)
@@ -176,13 +187,7 @@ export function PageView({ page, masking, onEditText }: { page: PageItem; maskin
     g.moved = true
     if (g.item) {
       setSelected(g.item.id)
-      const unit = fit * view.zoom
-      if (g.grip) {
-        const { width: w, height: h } = g.item
-        // How far the corner was pulled along the diagonal.
-        const grow = ((dx / unit) * w + (dy / unit) * h) / (w * w + h * h)
-        setHeld(scaleItem(g.item, Math.max(0.05, 1 + grow), page))
-      } else setHeld(fitItem({ ...g.item, x: g.item.x + dx / unit, y: g.item.y + dy / unit }, page))
+      setHeld(pulled(g.item, Boolean(g.grip), dx, dy))
       return
     }
     if (masking) {
@@ -220,8 +225,9 @@ export function PageView({ page, masking, onEditText }: { page: PageItem; maskin
       return
     }
     if (g.item) {
-      if (held) updateItem(held)
-      else if (!g.moved) {
+      // Where the finger lifted, which can be past the last movement that was drawn.
+      if (g.moved) updateItem(pulled(g.item, Boolean(g.grip), event.clientX - g.start.x, event.clientY - g.start.y))
+      else {
         // Opened from the click that follows, so that click cannot land on the editor instead.
         if (g.item.id === selected && g.item.type === 'text' && !g.grip) editNext.current = true
         else setSelected(g.item.id)
@@ -287,7 +293,7 @@ export function PageView({ page, masking, onEditText }: { page: PageItem; maskin
           if (isItem(overlay)) {
             const active = overlay.id === selected && !masking
             return (
-              <div key={overlay.id} className={active ? 'item selected' : 'item'} style={{ ...place(overlay, item), outlineWidth: 2 / view.zoom }}>
+              <div key={overlay.id} className={`item${active ? ' selected' : ''}${overlay.color && isPale(overlay.color) ? ' pale' : ''}`} style={{ ...place(overlay, item), outlineWidth: 2 / view.zoom }}>
                 <ItemShape item={overlay} page={item} />
                 {active ? <span className="grip" style={{ transform: `scale(${1 / view.zoom})` }} /> : null}
               </div>

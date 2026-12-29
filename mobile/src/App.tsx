@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { App as Phone } from '@capacitor/app'
 import { cancelPdfPassword, getPasswordPromptState } from '../../src/renderer/src/lib/passwordPrompt'
 import { isApp } from './deliver'
+import { ColorSheet } from './ColorPicker'
 import { isItem } from './items'
 import { ItemBar, SignSheet, TextSheet } from './ItemViews'
 import { PageView, TurnButtons } from './PageView'
 import { AutoMaskSheet, PagesSheet, PasswordSheet, SaveSheet, Sheet } from './Sheets'
 import { useApp } from './store'
 
-type Open = 'auto' | 'text' | 'edit' | 'sign' | 'pages' | 'save' | 'leave' | null
+type Open = 'auto' | 'text' | 'edit' | 'color' | 'sign' | 'pages' | 'save' | 'leave' | null
 
 const icon = (d: string): ReactNode => (
   <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -130,7 +131,7 @@ export default function App() {
               </div>
             </div>
           ) : item ? (
-            <ItemBar item={item} page={page} onEdit={() => setOpen('edit')} />
+            <ItemBar item={item} page={page} onEdit={() => setOpen('edit')} onColor={() => setOpen('color')} />
           ) : (
             <nav className="tools" aria-label="편집">
               <button type="button" onClick={() => filePicker.current?.click()}>
@@ -190,6 +191,7 @@ export default function App() {
       {open === 'auto' ? <AutoMaskSheet onClose={close} /> : null}
       {open === 'text' && page ? <TextSheet item={null} onClose={close} /> : null}
       {open === 'edit' && item ? <TextSheet item={item} onClose={close} /> : null}
+      {open === 'color' && item ? <ColorSheet item={item} onClose={close} /> : null}
       {open === 'sign' && page ? <SignSheet onClose={close} /> : null}
       {open === 'pages' ? <PagesSheet onClose={close} onAdd={() => filePicker.current?.click()} /> : null}
       {open === 'save' && page ? <SaveSheet onClose={close} /> : null}

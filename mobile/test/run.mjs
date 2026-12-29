@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { decodePDFRawStream, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib'
 import { preview } from 'vite'
 import { connect, sleep } from '../../scripts/fontmatch-test/cdp.mjs'
 
@@ -14,6 +15,25 @@ const [pdf, photo] = process.argv.slice(2, 4).map((p) => resolve(p))
 const site = process.env.MOBILE_URL ?? 'http://localhost:5173/'
 const shots = process.argv[4] ?? join(tmpdir(), 'docuedit-mobile')
 mkdirSync(shots, { recursive: true })
+/** Colours (as #rrggbb) of the fully opaque pixels in the pictures placed on a saved PDF. */
+async function inkIn(bytes) {
+  const doc = await PDFDocument.load(bytes)
+  const found = new Map()
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue
+    const mask = obj.dict.lookup(PDFName.of('SMask'))
+    if (!(mask instanceof PDFRawStream)) continue
+    const rgb = decodePDFRawStream(obj).decode()
+    const alpha = decodePDFRawStream(mask).decode()
+    for (let i = 0; i < alpha.length; i += 1) {
+      if (alpha[i] < 255) continue
+      const hex = '#' + Buffer.from(rgb.subarray(i * 3, i * 3 + 3)).toString('hex')
+      found.set(hex, (found.get(hex) ?? 0) + 1)
+    }
+  }
+  return found
+}
+
 const server = await preview({ configFile: join(dirname(fileURLToPath(import.meta.url)), '..', 'vite.config.ts') })
 const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(existsSync)
 const child = spawn(edge, ['--headless=new', '--remote-debugging-port=9378', '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'de-mobile-'))}`, site], { stdio: 'ignore' })
@@ -212,6 +232,14 @@ try {
   await tap('텍스트')
   await sleep(300)
   report(await app.evaluate(`document.activeElement?.tagName === 'TEXTAREA' && document.querySelector('.at-top').getBoundingClientRect().bottom < innerHeight * 0.5`), 'typing starts at once, above where a keyboard opens')
+  // Hangul the way a phone keyboard sends it: each syllable is rewritten while it is being composed.
+  for (const steps of [['ㅎ', '하', '한'], ['ㄱ', '그', '글']]) {
+    for (const text of steps) await app.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    await app.send('Input.insertText', { text: steps.at(-1) })
+  }
+  const composed = await app.evaluate(`document.querySelector('textarea').value`)
+  report(composed === '한글', 'Hangul syllables are composed, not split', composed)
+  await app.evaluate(`document.querySelector('textarea').select()`)
   await type('제출용 Hello 2026')
   await tap('파랑')
   await shot('10-text')
@@ -366,6 +394,108 @@ try {
   await tap('완료')
   await sleep(300)
   await shot('18-plain')
+
+  // Colours: before placing, afterwards, any colour at all, and undo in one step.
+  const fill = () => app.evaluate(`document.querySelector('.page-sheet .item text').getAttribute('fill')`)
+  const inkOnPage = () => app.evaluate(`(async () => { const i = document.querySelector('.page-sheet .item img'); const b = await createImageBitmap(await (await fetch(i.src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); const d = c.getImageData(0, 0, b.width, b.height).data; const n = {}; let soft = 0, clear = 0; for (let k = 0; k < d.length; k += 4) { if (d[k + 3] === 255) { const h = '#' + [d[k], d[k + 1], d[k + 2]].map((v) => v.toString(16).padStart(2, '0')).join(''); n[h] = (n[h] || 0) + 1 } else if (d[k + 3]) soft += 1; else clear += 1 } return { colors: Object.keys(n), soft, clear } })()`)
+  const [note, name2] = await items()
+  await tapAt(...mid(note))
+  await tap('색')
+  await sleep(300)
+  await shot('19-palette')
+  const swatches = await app.evaluate(`[...document.querySelectorAll('.palette button')].map((b) => { const r = b.getBoundingClientRect(); return [b.getAttribute('aria-label'), r.width, r.height] })`)
+  report(swatches.length === 12 && swatches.every(([n, w, h]) => n && w >= 44 && h >= 44), 'eleven named colours and a free choice, all finger-sized', swatches.map(([n]) => n).join(' '))
+  await tap('초록')
+  report((await fill()) === '#15803d', 'placed text changes colour')
+  await tap('색')
+  await tap('다른 색 직접 고르기')
+  const slide = async (label, from, to) => {
+    const [x, y, w] = await app.evaluate(`(() => { const r = document.querySelector('input[aria-label=${label}]').getBoundingClientRect(); return [r.x, r.y + r.height / 2, r.width] })()`)
+    await touch('touchStart', [x + 14 + (w - 28) * from, y])
+    for (let i = 1; i <= 12; i += 1) await touch('touchMove', [x + 14 + (w - 28) * (from + ((to - from) * i) / 12), y])
+    await touch('touchEnd')
+    await sleep(200)
+  }
+  const code = () => app.evaluate(`document.querySelector('[aria-label="색 코드"]').value`)
+  const first = await code()
+  await slide('색상', 142 / 359, 0.83)
+  await slide('밝기', 0.29, 0.45)
+  const mixed = await code()
+  report(/^#[0-9a-f]{6}$/.test(mixed) && mixed !== first, 'sliders mix a colour by finger', `${first} -> ${mixed}`)
+  await shot('20-custom')
+  report((await fill()) === '#15803d', 'the page waits until the colour is confirmed')
+  await tap('이 색으로 바꾸기')
+  report((await fill()) === mixed, 'text takes the mixed colour')
+  await tap('되돌리기')
+  report((await fill()) === '#15803d', 'one undo takes back the whole colour change', await fill())
+  await tap('색')
+  await tap('다른 색 직접 고르기')
+  await app.evaluate(`(() => { const i = document.querySelector('[aria-label="색 코드"]'); i.focus(); i.select() })()`)
+  await type('#0a7f8c')
+  await tap('이 색으로 바꾸기')
+  report((await fill()) === '#0a7f8c', 'a colour code can be typed')
+  await tap('완료')
+
+  const was = await inkOnPage()
+  await tapAt(...mid(name2))
+  await tap('색')
+  await tap('보라')
+  await sleep(300)
+  const now = await inkOnPage()
+  report(now.colors.join() === '#7c3aed' && now.clear === was.clear && Math.abs(now.soft - was.soft) < was.soft * 0.02, 'a placed signature is repainted with its transparency and smooth edges', `${was.colors} -> ${now.colors}, ${now.soft} edge pixels`)
+  await tap('되돌리기')
+  report((await inkOnPage()).colors.join() === was.colors.join(), 'undo brings its old colour back')
+  await tap('색')
+  await tap('보라')
+  await sleep(300)
+  await shot('21-recoloured')
+  await tap('완료')
+
+  // White, the remembered colour, and the kept signature in another colour.
+  await tap('텍스트')
+  await sleep(200)
+  report(await app.evaluate(`Boolean(document.querySelector('.palette [aria-label="다른 색 직접 고르기"][aria-pressed=true]'))`), 'the last text colour is offered again')
+  await tap('흰색')
+  await type('흰 글자')
+  await shot('22-white')
+  report(await app.evaluate(`getComputedStyle(document.querySelector('.text-box')).backgroundColor !== 'rgb(255, 255, 255)' && document.body.innerText.includes('잘 보이지 않는 색')`), 'white text can be seen while typing')
+  await tap('닫기')
+  await tap('서명')
+  await sleep(300)
+  report(await app.evaluate(`document.querySelector('.palette [aria-label=보라]').getAttribute('aria-pressed') === 'true'`), 'the last signature colour is offered again')
+  await tap('흰색')
+  await sign()
+  await shot('23-white-sign')
+  await tap('다시 쓰기')
+  await tap('주황')
+  await sign()
+  await app.evaluate(`document.querySelector('.check input').checked || document.querySelector('.check input').click()`)
+  await tap('페이지에 넣기')
+  await tap('삭제')
+  await tap('서명')
+  await sleep(300)
+  await tap('하늘')
+  await sleep(300)
+  await shot('24-kept-colour')
+  await tap('보관한 서명 넣기')
+  const again = await app.evaluate(`JSON.parse(localStorage.getItem('docuedit.mobile.signature')).color`)
+  report((await items()).length === 3 && again === '#0284c7', 'the kept signature can be used in another colour', again)
+  await tap('삭제')
+
+  // The narrowest phones, with the longest bar.
+  await tapAt(...mid((await items())[0]))
+  await app.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(400)
+  const fits = () => app.evaluate(`[...document.querySelectorAll('.item-bar button')].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().width >= 44) && document.documentElement.scrollWidth <= innerWidth`)
+  report(await fits(), 'the text bar fits a 360px phone')
+  await tap('완료')
+  await tap('서명')
+  await sleep(300)
+  await shot('25-narrow')
+  report(await app.evaluate(`(() => { const s = document.querySelector('.sheet-body').getBoundingClientRect(); return s.height <= innerHeight * 0.88 + 1 && [...document.querySelectorAll('.palette button')].every((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44 }) })()`), 'signing fits a 360x640 phone without scrolling')
+  await tap('닫기')
+  await app.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+  await sleep(300)
   await app.evaluate('window.shared = null')
   await tap('저장')
   await tap('1쪽을 PDF로 만들기')
@@ -377,6 +507,8 @@ try {
   const plainDoc = await getDocument({ data: new Uint8Array(plain), verbosity: 0 }).promise
   const kept = (await (await plainDoc.getPage(1)).getTextContent()).items.map((x) => x.str).join('')
   report(kept.includes('850315-1234567'), 'signing an unmasked PDF keeps its own text')
+  const ink = await inkIn(plain)
+  report((ink.get('#0a7f8c') ?? 0) > 300 && (ink.get('#7c3aed') ?? 0) > 1000 && !ink.has('#111827'), 'the saved PDF has exactly the chosen colours', [...ink].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${c}:${n}`).join(' '))
   report(outside.length === 0, 'nothing is requested from another site', outside.join(', '))
   report(errors.length === 0, 'no errors in the page', errors.join(' | '))
 } finally {

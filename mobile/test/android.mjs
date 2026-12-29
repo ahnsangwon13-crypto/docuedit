@@ -21,7 +21,16 @@ const report = (ok, name, detail = '') => {
 }
 const shot = (name) => writeFileSync(join(shots, `${name}.png`), adb('exec-out', 'screencap', '-p'))
 const nodes = () => {
-  sh('uiautomator dump /sdcard/ui.xml >/dev/null 2>&1')
+  // A busy phone sometimes kills the dump; reading the screen again is harmless.
+  for (let left = 4; ; left -= 1) {
+    try {
+      sh('uiautomator dump /sdcard/ui.xml >/dev/null 2>&1')
+      break
+    } catch (error) {
+      if (!left) throw error
+      sh('sleep 2')
+    }
+  }
   const xml = adb('exec-out', 'cat', '/sdcard/ui.xml').toString('utf8')
   return [...xml.matchAll(/<node [^>]*>/g)].map(([tag]) => {
     const get = (key) => tag.match(new RegExp(` ${key}="([^"]*)"`))?.[1] ?? ''
@@ -49,7 +58,15 @@ const tap = async (what, seconds) => {
   await tapAt(n.x, n.y)
 }
 
-adb('install', '-r', apk)
+for (let left = 4; ; left -= 1) {
+  try {
+    adb('install', '-r', apk)
+    break
+  } catch (error) {
+    if (!left) throw error
+    await sleep(10_000)
+  }
+}
 sh(`pm clear ${APP}; rm -rf /sdcard/Download/*`)
 adb('push', pdf, '/sdcard/Download/test-doc.pdf')
 adb('push', photo, '/sdcard/Download/test-photo.jpg')
@@ -61,9 +78,11 @@ shot('1-home')
 report(!/android\.permission\.INTERNET/.test(sh(`dumpsys package ${APP} | grep permission`)), 'the app has no internet permission')
 
 const pick = async (name) => {
-  const seen = await find(new RegExp(`${name}|Files|파일|Show roots|Browse`), 15)
-  if (!seen.text.includes(name)) await tapAt(seen.x, seen.y)
-  await tap(new RegExp(name), 15)
+  // The exact name: beside it is a preview button that opens another app.
+  const file = new RegExp(`^${name}\\.\\w+$`)
+  const seen = await find(new RegExp(`${file.source}|^Files$|^파일$|^Browse$|^찾아보기$`), 15)
+  if (!file.test(seen.text)) await tapAt(seen.x, seen.y)
+  await tap(file, 15)
 }
 await tap('서류 열기')
 await sleep(1500)
@@ -87,8 +106,10 @@ report(true, 'swiping turns the pages both ways')
 await tap('가리기')
 await tap('자동으로 찾기')
 await tap('모든 페이지에서 찾아 가리기')
-const message = (await find(/가렸습니다|찾지 못했습니다|읽지 못했습니다/, 150)).text
-report(/^6곳/.test(message), 'reads both pages offline and masks six numbers', message)
+// The message is gone after four seconds, which a slow phone can miss; the masked numbers stay.
+const message = await find(/가렸습니다|찾지 못했습니다|읽지 못했습니다/, 60).then((n) => n.text, () => '')
+if (message) report(/^6곳/.test(message), 'reads both pages offline and masks six numbers', message)
+else console.log('NOTE  the message was missed; the saved PDF is checked for masked places below')
 await sleep(500)
 shot('4-masked')
 
@@ -159,10 +180,35 @@ await sleep(500)
 report(!nodes().some((n) => n.text === '보관한 서명 넣기'), 'the kept signature can be removed')
 await tap('닫기')
 
+// Any colour, mixed by finger inside the app, on text that is already on the page.
+await tap('Approved 2026')
+await tap('색')
+await tap('다른 색 직접 고르기')
+const codeNow = async () => (await find(/^#[0-9a-f]{6}$/)).text
+const firstColor = await codeNow()
+const bar = await find('색상')
+const seek = nodes().filter((n) => n.cls.endsWith('SeekBar')).sort((a, b) => a.y - b.y)
+report(seek.length === 3, 'the colour sliders are there', seek.length)
+sh(`input swipe ${Math.round(seek[0].x1 + 60)} ${Math.round(seek[0].y)} ${Math.round(seek[0].x1 + (seek[0].x2 - seek[0].x1) * 0.8)} ${Math.round(seek[0].y)} 500`)
+await sleep(700)
+const mixedColor = await codeNow()
+report(mixedColor !== firstColor, 'dragging a slider mixes a colour', `${firstColor} -> ${mixedColor}`)
+shot('14-custom')
+await tap('이 색으로 바꾸기')
+await tap('완료')
+await tapAt(mark.x + 200, mark.y + 480)
+await tap('색')
+await tap('빨강')
+await sleep(600)
+shot('15-colours')
+await tap('완료')
+
 await tap('저장')
 await tap('2MB 이하')
 await tap(/PDF로 만들기/)
 await find('PDF를 만들었습니다', 90)
+const summary = nodes().map((n) => n.text).join(' ')
+report(/가린 곳 7곳/.test(summary), 'six numbers found by itself and one by hand are masked', summary.match(/가린 곳 \d+곳/)?.[0] ?? 'none')
 shot('7-made')
 await tap('보내기')
 await sleep(2500)
@@ -185,6 +231,7 @@ const doc = await getDocument({ data: new Uint8Array(bytes), verbosity: 0 }).pro
 let text = ''
 for (let i = 1; i <= doc.numPages; i += 1) text += (await (await doc.getPage(i)).getTextContent()).items.map((x) => x.str).join('')
 report(saved.includes('/') && !saved.endsWith('test-doc.pdf') && doc.numPages === 2 && !/1234567|2345678|3456789|010-1234/.test(text), 'the saved PDF has both pages and no masked text', `${saved} ${Math.round(bytes.length / 1024)}KB`)
+writeFileSync(join(shots, 'colour.txt'), mixedColor)
 const log = sh(`logcat -d --pid=$(pidof ${APP}); logcat -d -b crash | grep -A3 ${APP} || true`)
 const crash = log.split('\n').filter((l) => /FATAL EXCEPTION|chromium.*Uncaught|Refused to|net::ERR|Capacitor.*(Error|error)/.test(l))
 report(crash.length === 0, 'no crash or script error', crash.slice(0, 5).join(' | '))
