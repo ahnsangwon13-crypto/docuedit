@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>개인정보처리방침 — DocuEdit</title>
-    <meta name="description" content="DocuEdit 개인정보처리방침. 모든 서류 처리와 글자 인식은 사용자 PC 내부에서만 오프라인으로 수행됩니다." />
+    <meta name="description" content="DocuEdit 개인정보처리방침. Windows 데스크톱 앱과 Android 모바일 앱의 모든 서류 처리 및 글자 인식은 사용자 기기 내부에서만 오프라인으로 수행됩니다." />
+    <link rel="canonical" href="https://docuedit.kr/privacy" />
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
     <link
       rel="stylesheet"
@@ -68,26 +69,27 @@
     <main class="policy">
       <div class="container policy-box">
         <h1>개인정보처리방침</h1>
-        <p class="policy-date">시행일: 2026년 12월 17일 · 적용 대상: DocuEdit Windows 데스크톱 앱 및 공식 다운로드 사이트</p>
+        <p class="policy-date">개정일: 2026년 12월 30일 · 적용 대상: DocuEdit Windows 데스크톱 앱, DocuEdit Android 모바일 앱 및 공식 사이트(docuedit.kr)</p>
 
         <h2>1. 수집하는 개인정보</h2>
         <p>
-          <strong>DocuEdit는 사용자의 개인정보를 수집하지 않습니다.</strong> 회원가입, 로그인, 사용 통계(애널리틱스), 광고 추적 SDK를 일절 포함하지 않습니다.
+          <strong>DocuEdit는 사용자의 개인정보를 수집하거나 제3자와 공유하지 않습니다.</strong> 회원가입, 로그인, 사용 통계(애널리틱스), 충돌 리포트, 광고 추적 SDK를 일절 포함하지 않습니다.
         </p>
 
-        <h2>2. 문서 및 이미지 처리 방식 (100% 로컬 처리)</h2>
+        <h2>2. 문서 및 이미지 처리 방식 (100% 기기 내 로컬 처리)</h2>
         <p>
-          사용자가 DocuEdit에서 여는 PDF, JPG, PNG 파일과 글자 인식(OCR) 결과, 텍스트·서명·가리기 편집 내용은 모두 <strong>사용자 PC 내부에서만 처리</strong>되며 외부 서버로 전송되지 않습니다.
+          사용자가 DocuEdit에서 여는 PDF, Word, Excel, PowerPoint, 한글(HWP·HWPX), JPG, PNG 파일과 카메라 촬영 사진, 글자 인식(OCR) 결과, 개인정보 가리기·스캔 보정·텍스트·서명 편집 내용은 모두 <strong>사용자 기기(PC 또는 스마트폰) 내부에서만 처리</strong>되며 외부 서버로 전송되지 않습니다.
         </p>
         <ul>
-          <li>서명 보관함, 마지막 사용 글꼴 등 편의 설정은 사용자 PC의 로컬 앱 데이터에만 저장됩니다.</li>
-          <li>비정상 종료 대비 자동 복구 데이터는 정상 종료 시 삭제되며, 클립보드 붙여넣기 임시 이미지도 종료 시 자동으로 정리됩니다.</li>
+          <li><strong>Windows 앱</strong>: 서명 보관함, 테마·언어·글꼴 등 편의 설정은 사용자 PC의 로컬 앱 데이터에만 저장되며, 클립보드 붙여넣기 임시 이미지는 종료 시 자동 정리됩니다.</li>
+          <li><strong>Android 앱 (<code>com.docuedit.app</code>)</strong>: 보관한 서명과 마지막 사용 색상 등 편의 설정은 기기 내부 저장소에만 보관되며 사용자가 앱 내에서 언제든 삭제할 수 있습니다. 카메라 촬영 임시 파일과 공유용 임시 PDF는 작업을 닫거나 앱을 다시 열 때 자동으로 삭제됩니다.</li>
         </ul>
 
-        <h2>3. 네트워크 통신</h2>
-        <p>
-          DocuEdit가 인터넷에 접속하는 유일한 경우는 <strong>프로그램 실행 시 1회 새 버전이 있는지 확인</strong>하기 위해 공개 GitHub 릴리스의 버전 안내 파일(<code>updates.json</code>)을 읽을 때뿐입니다. 이때 사용자 문서나 개인 식별 정보는 전송되지 않으며, 오프라인 환경에서도 모든 편집 기능이 정상 동작합니다.
-        </p>
+        <h2>3. 네트워크 통신 및 기기 권한</h2>
+        <ul>
+          <li><strong>Android 앱</strong>: <code>INTERNET</code> 및 <code>ACCESS_NETWORK_STATE</code> 권한을 요청하지 않으며, 앱 자체적으로 네트워크 통신을 수행할 수 없습니다. 사용자가 직접 <strong>보내기</strong>를 누른 경우에만 사용자가 선택한 다른 앱으로 완성된 PDF 파일이 전달됩니다. 카메라 및 파일 접근은 사용자가 <strong>사진 찍기</strong>·<strong>서류 열기</strong>를 누를 때 Android 시스템 선택 화면을 통해 필요한 파일만 일시적으로 읽습니다.</li>
+          <li><strong>Windows 앱</strong>: Microsoft Store 버전은 네트워크 통신을 수행하지 않습니다. 직접 설치(.exe) 버전의 유일한 네트워크 요청은 프로그램 실행 시 1회 공개 GitHub 릴리스의 버전 안내 파일(<code>updates.json</code>)을 읽어 새 버전을 확인하는 것뿐이며, 사용자 문서나 개인 식별 정보는 전송되지 않습니다.</li>
+        </ul>
 
         <h2>4. 문의</h2>
         <p>
@@ -100,7 +102,15 @@
         <section class="policy-en">
           <h2>Privacy Policy (English Summary)</h2>
           <p>
-            DocuEdit does not collect, store, or transmit any personal data, telemetry, or user documents. All PDF/image editing, OCR text recognition, signature storage, and exporting happen 100% locally on your Windows PC. The only network request made by the app is a read-only check on startup for newer public releases via GitHub Releases (<code>updates.json</code>), sending no user content or identifiers.
+            <strong>DocuEdit</strong> (Windows desktop app and Android app <code>com.docuedit.app</code>) does not collect, store on external servers, or share any personal data, analytics, crash logs, advertising identifiers, or user documents.
+          </p>
+          <ul>
+            <li>All document viewing, format conversion (PDF, Word, Excel, PowerPoint, HWP/HWPX, images), OCR text recognition, PII masking, scan enhancement, signatures, and PDF exporting are performed 100% locally on the user's device.</li>
+            <li><strong>Android app</strong>: Does not declare <code>INTERNET</code> or <code>ACCESS_NETWORK_STATE</code> permissions and cannot transmit data over the network. Saved signature and colour preferences stay strictly on-device and can be deleted anytime inside the app. Temporary camera images and outgoing PDF cache files are cleared automatically when leaving a document or restarting the app. Files are only handed to another app when the user explicitly taps Share or Save via Android system dialogs.</li>
+            <li><strong>Windows app</strong>: The Microsoft Store build makes no network requests. The standalone installer build makes only a read-only startup check for newer public releases via GitHub Releases (<code>updates.json</code>), sending no user content or identifiers.</li>
+          </ul>
+          <p>
+            Contact: <a href="mailto:platinaseed@gmail.com" style="color: var(--brand); font-weight: 600;">platinaseed@gmail.com</a>
           </p>
         </section>
       </div>
