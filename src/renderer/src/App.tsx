@@ -11,6 +11,7 @@ import { PrintPreviewModal } from './components/PrintPreviewModal'
 import { ScanEnhanceModal } from './components/ScanEnhanceModal'
 import { SearchBar } from './components/SearchBar'
 import { PasswordModal } from './components/PasswordModal'
+import { PasswordSaveModal } from './components/PasswordSaveModal'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { SignatureModal } from './components/SignatureModal'
 import { Toolbar } from './components/Toolbar'
@@ -563,6 +564,7 @@ export default function App() {
       ) : null}
       {updateOffer ? <UpdateDialog offer={updateOffer} onLater={() => setUpdateOffer(null)} /> : null}
       <PasswordModal />
+      <PasswordSaveModal />
       <UnsavedDialog />
       {toast ? <div className="toast">{toast}</div> : null}
     </div>

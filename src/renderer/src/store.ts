@@ -48,6 +48,7 @@ import { joinWords, sortReadingOrder } from './lib/ocrSelect'
 import { redactPlan } from './lib/redact'
 import { scheduleRecoverySave } from './lib/recovery'
 import { makePiiMaskOverlays, visibleWords, wordsInsideRects } from './lib/piiMask'
+import { askRemovePdfPassword } from './lib/passwordUnlockPrompt'
 import { findHits, type SearchHit } from './lib/search'
 import { OCR_REVISION } from './lib/placeNames'
 import { lastFontFamily, measureTextWidth, overlayBaseline, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from './lib/textMetrics'
@@ -214,6 +215,40 @@ function historyActionLabel(kind: string | undefined): string | null {
   return null
 }
 
+async function resolvePasswordForSave(
+  pages: PageItem[],
+  label: string,
+  explicitPassword?: string
+): Promise<{ proceed: boolean; password?: string; removed: boolean }> {
+  const custom = explicitPassword?.trim()
+  if (custom) return { proceed: true, password: custom, removed: false }
+  const sourcePassword = pages.find((page) => Boolean(page.sourcePassword))?.sourcePassword
+  if (!sourcePassword) return { proceed: true, password: undefined, removed: false }
+  const choice = await askRemovePdfPassword(label)
+  if (choice === null) return { proceed: false, password: undefined, removed: false }
+  if (choice === 'keep') return { proceed: true, password: sourcePassword, removed: false }
+  return { proceed: true, password: undefined, removed: true }
+}
+
+function clearDocumentSourcePassword(
+  get: () => AppState,
+  apply: (patch: Partial<AppState>) => void,
+  docId: string
+): void {
+  apply({
+    documents: get().documents.map((doc) =>
+      doc.id === docId
+        ? {
+            ...doc,
+            pages: doc.pages.map((page) =>
+              page.sourcePassword ? { ...page, sourcePassword: undefined } : page
+            )
+          }
+        : doc
+    )
+  })
+}
+
 async function saveActiveDocument(
   get: () => AppState,
   apply: (patch: Partial<AppState>) => void,
@@ -222,13 +257,16 @@ async function saveActiveDocument(
   const state = get()
   const doc = state.documents.find((item) => item.id === state.activeDocId)
   if (!doc || doc.pages.length === 0 || state.busy) return false
+  const pwPlan = await resolvePasswordForSave(doc.pages, doc.name)
+  if (!pwPlan.proceed) return false
   const overwrite = mode === 'save' ? doc.savedPath : undefined
   const defaultName =
     doc.savedPath || (doc.name.toLowerCase().endsWith('.pdf') ? doc.name : `${fileStem(doc.name)}.pdf`)
   apply({ busy: true, status: 'PDF를 만드는 중' })
   try {
     const exported = await pagesToPdf(doc.pages, (status) => apply({ status }), {
-      pageNumbers: doc.pageNumbers
+      pageNumbers: doc.pageNumbers,
+      ...(pwPlan.password ? { password: pwPlan.password } : {})
     })
     const result = await window.api.savePdf(
       exported.data,
@@ -238,9 +276,15 @@ async function saveActiveDocument(
     )
     if (!result.saved || !result.path) return false
     markSaved(get, apply, doc.id, result.path)
-    apply({
-      toast: pdfSavedToast(exported, mode === 'saveAs' ? '다른 이름으로 저장했습니다.' : '저장했습니다.')
-    })
+    if (pwPlan.removed) clearDocumentSourcePassword(get, apply, doc.id)
+    const okMsg = pwPlan.removed
+      ? '암호를 해제하여 저장했습니다.'
+      : pwPlan.password
+        ? '기존 암호를 유지하여 저장했습니다.'
+        : mode === 'saveAs'
+          ? '다른 이름으로 저장했습니다.'
+          : '저장했습니다.'
+    apply({ toast: pdfSavedToast(exported, okMsg) })
     return true
   } catch (error) {
     apply({ toast: error instanceof Error ? error.message : '저장에 실패했습니다.' })
@@ -1156,10 +1200,13 @@ export const useStore = create<AppState>((set, get) => {
       const target = pages.filter((page) => wanted.has(page.id))
       if (target.length === 0) return
       const activeDoc = documents.find((doc) => doc.id === activeDocId)
+      const pwPlan = await resolvePasswordForSave(target, activeDoc?.name || target[0].sourceName)
+      if (!pwPlan.proceed) return
       set({ busy: true, status: '선택한 페이지로 PDF를 만드는 중' })
       try {
         const exported = await pagesToPdf(target, (status) => set({ status }), {
-          pageNumbers: activeDoc?.pageNumbers
+          pageNumbers: activeDoc?.pageNumbers,
+          ...(pwPlan.password ? { password: pwPlan.password } : {})
         })
         const defaultName = `${fileStem(target[0].sourceName)}-추출-${target.length}장.pdf`
         const result = await window.api.savePdf(exported.data, defaultName, undefined, '선택 페이지 PDF 추출')
@@ -1661,15 +1708,28 @@ export const useStore = create<AppState>((set, get) => {
       if (target.length === 0) return
       const activeDoc = documents.find((doc) => doc.id === activeDocId)
       const wholeDoc = !opts?.selectedOnly && activeDocId
+      const pwPlan = await resolvePasswordForSave(target, activeDoc?.name || target[0].sourceName)
+      if (!pwPlan.proceed) return
       set({ busy: true, status: 'PDF를 만드는 중' })
       try {
         const exported = await pagesToPdf(target, (status) => set({ status }), {
-          pageNumbers: activeDoc?.pageNumbers
+          pageNumbers: activeDoc?.pageNumbers,
+          ...(pwPlan.password ? { password: pwPlan.password } : {})
         })
         const defaultName = target.length === 1 ? `${fileStem(target[0].sourceName)}.pdf` : undefined
         const result = await window.api.savePdf(exported.data, defaultName)
-        if (result.saved && wholeDoc && result.path) markSaved(get, apply, wholeDoc, result.path)
-        if (result.saved) set({ toast: pdfSavedToast(exported, 'PDF를 저장했습니다.') })
+        if (result.saved && wholeDoc && result.path) {
+          markSaved(get, apply, wholeDoc, result.path)
+          if (pwPlan.removed) clearDocumentSourcePassword(get, apply, wholeDoc)
+        }
+        if (result.saved) {
+          const okMsg = pwPlan.removed
+            ? '암호를 해제하여 PDF를 저장했습니다.'
+            : pwPlan.password
+              ? '기존 암호를 유지하여 PDF를 저장했습니다.'
+              : 'PDF를 저장했습니다.'
+          set({ toast: pdfSavedToast(exported, okMsg) })
+        }
       } catch (error) {
         set({ toast: error instanceof Error ? error.message : '저장에 실패했습니다.' })
       } finally {
@@ -1681,19 +1741,26 @@ export const useStore = create<AppState>((set, get) => {
       const { documents, activeDocId, busy } = get()
       const doc = documents.find((item) => item.id === activeDocId)
       if (!doc || doc.pages.length === 0 || busy) return
+      const pwPlan = await resolvePasswordForSave(doc.pages, doc.name, opts.password)
+      if (!pwPlan.proceed) return
       set({ busy: true, status: 'PDF를 만드는 중' })
       try {
         const exported = await pagesToPdf(doc.pages, (status) => set({ status }), {
           maxBytes: opts.maxBytes,
-          password: opts.password,
+          password: pwPlan.password,
           pageNumbers: doc.pageNumbers
         })
         const defaultName = `${fileStem(doc.name)}.pdf`
         const result = await window.api.savePdf(exported.data, defaultName, undefined, 'PDF 저장')
         if (result.saved) {
+          if (pwPlan.removed) clearDocumentSourcePassword(get, apply, doc.id)
           const okMsg = opts.password?.trim()
             ? '비밀번호가 설정된 PDF를 저장했습니다.'
-            : 'PDF를 저장했습니다.'
+            : pwPlan.removed
+              ? '암호를 해제하여 PDF를 저장했습니다.'
+              : pwPlan.password
+                ? '기존 암호를 유지하여 PDF를 저장했습니다.'
+                : 'PDF를 저장했습니다.'
           const toast =
             exported.withinLimit || !Number.isFinite(opts.maxBytes)
               ? okMsg
@@ -1718,6 +1785,8 @@ export const useStore = create<AppState>((set, get) => {
         set({ toast: err.message })
         throw err
       }
+      const pwPlan = await resolvePasswordForSave(doc.pages, doc.name)
+      if (!pwPlan.proceed) return
       set({ busy: true, status: 'PDF 분할 중' })
       try {
         const files = await splitPagesToPdfs(
@@ -1725,7 +1794,8 @@ export const useStore = create<AppState>((set, get) => {
           groups,
           fileStem(doc.name),
           (status) => set({ status }),
-          doc.pageNumbers
+          doc.pageNumbers,
+          pwPlan.password
         )
         const result = await window.api.savePdfFiles(files, fileStem(doc.name))
         if (result.saved) {
@@ -1749,9 +1819,13 @@ export const useStore = create<AppState>((set, get) => {
       const { documents } = get()
       const target = documents.flatMap((doc) => doc.pages)
       if (target.length === 0) return
+      const pwPlan = await resolvePasswordForSave(target, '합본.pdf')
+      if (!pwPlan.proceed) return
       set({ busy: true, status: 'PDF를 만드는 중' })
       try {
-        const exported = await pagesToPdf(target, (status) => set({ status }))
+        const exported = await pagesToPdf(target, (status) => set({ status }), {
+          ...(pwPlan.password ? { password: pwPlan.password } : {})
+        })
         const result = await window.api.savePdf(exported.data, '합본.pdf')
         if (result.saved) set({ toast: pdfSavedToast(exported, '모든 탭을 합쳐 PDF를 저장했습니다.') })
       } catch (error) {

@@ -568,6 +568,13 @@ export const DICT: Record<string, { ko: string; en: string }> = {
     ko: '비밀번호가 올바르지 않습니다. 다시 입력해 주세요.',
     en: 'Incorrect password. Please try again.'
   },
+  'passwordSave.title': { ko: '암호 해제 확인', en: 'Remove Password?' },
+  'passwordSave.hint': {
+    ko: '암호가 걸려 있는 파일입니다. 암호를 해제하여 저장하시겠습니까?',
+    en: 'This file is password-protected. Remove the password when saving?'
+  },
+  'passwordSave.remove': { ko: '암호 해제하여 저장', en: 'Remove & Save' },
+  'passwordSave.keep': { ko: '암호 유지', en: 'Keep Password' },
 
   // PageCanvas mode bars, tooltips & overlay context menu
   'canvas.mode.text.label': { ko: '텍스트', en: 'Text' },

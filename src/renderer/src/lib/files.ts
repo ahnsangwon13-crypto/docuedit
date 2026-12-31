@@ -143,7 +143,8 @@ function toPageItem(fileName: string, item: PdfPageImage): PageItem {
           ocrSource: item.ocrSource,
           ocrRevision: OCR_REVISION
         }
-      : {})
+      : {}),
+    ...(item.sourcePassword ? { sourcePassword: item.sourcePassword } : {})
   }
 }
 
