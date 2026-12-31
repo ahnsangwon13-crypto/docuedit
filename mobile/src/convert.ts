@@ -85,6 +85,7 @@ export async function hangulToPages(file: File, say: Say, onPage: (page: PageIte
   const { HwpDocument } = await hangulEngine(say)
   const data = new Uint8Array(await file.arrayBuffer())
   let doc: InstanceType<typeof HwpDocument> | null = null
+  let unlockedPassword: string | undefined
   try {
     doc = new HwpDocument(data)
   } catch (error) {
@@ -94,6 +95,7 @@ export async function hangulToPages(file: File, say: Say, onPage: (page: PageIte
       if (password === null) throw new Error(`${file.name} 비밀번호 입력을 취소했습니다.`)
       try {
         doc = HwpDocument.openWithPassword(data, password)
+        unlockedPassword = password
       } catch (again) {
         if (!/비밀번호/.test(String(again))) {
           clearPasswordPrompt()
@@ -120,7 +122,8 @@ export async function hangulToPages(file: File, say: Say, onPage: (page: PageIte
         width: Math.round(info.width * UNITS_PER_PX),
         height: Math.round(info.height * UNITS_PER_PX),
         docType: 'other',
-        overlays: []
+        overlays: [],
+        ...(unlockedPassword ? { sourcePassword: unlockedPassword } : {})
       })
     }
   } finally {

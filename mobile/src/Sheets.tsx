@@ -184,7 +184,9 @@ export function SaveSheet({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState(() => pages[0]?.sourceName.replace(/\.[^.]+$/, '') || '서류')
   const [limit, setLimit] = useState(Infinity)
   const [saved, setSaved] = useState<SavedPdf | null>(null)
+  const [confirmUnlock, setConfirmUnlock] = useState(false)
   const masks = pages.reduce((sum, page) => sum + page.overlays.filter((o) => o.type === 'erase').length, 0)
+  const sourcePassword = pages.find((page) => Boolean(page.sourcePassword))?.sourcePassword
 
   const keep = (file: File): void =>
     void save(file).then(
@@ -201,6 +203,7 @@ export function SaveSheet({ onClose }: { onClose: () => void }) {
           <span>
             {pages.length}쪽, {sizeText(saved.file.size)}
             {masks ? `, 가린 곳 ${masks}곳` : ''}
+            {saved.encrypted ? ', 암호 유지' : ''}
           </span>
         </p>
         {saved.withinLimit ? null : (
@@ -224,6 +227,38 @@ export function SaveSheet({ onClose }: { onClose: () => void }) {
     )
   }
 
+  if (confirmUnlock && sourcePassword) {
+    return (
+      <Sheet title="암호 해제 확인" onClose={() => setConfirmUnlock(false)}>
+        <p className="hint">암호가 걸려 있는 파일입니다. 암호를 해제하여 저장하시겠습니까?</p>
+        <button
+          type="button"
+          className="primary"
+          onClick={() =>
+            void makePdf(name, limit, { clearSourcePassword: true }).then((result) => {
+              setConfirmUnlock(false)
+              if (result) setSaved(result)
+            })
+          }
+        >
+          암호 해제하여 저장
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() =>
+            void makePdf(name, limit, { password: sourcePassword }).then((result) => {
+              setConfirmUnlock(false)
+              if (result) setSaved(result)
+            })
+          }
+        >
+          암호 유지
+        </button>
+      </Sheet>
+    )
+  }
+
   return (
     <Sheet title="PDF로 저장" onClose={onClose}>
       <label className="field">
@@ -240,7 +275,17 @@ export function SaveSheet({ onClose }: { onClose: () => void }) {
           ))}
         </div>
       </fieldset>
-      <button type="button" className="primary" onClick={() => void makePdf(name, limit).then((result) => result && setSaved(result))}>
+      <button
+        type="button"
+        className="primary"
+        onClick={() => {
+          if (sourcePassword) {
+            setConfirmUnlock(true)
+            return
+          }
+          void makePdf(name, limit).then((result) => result && setSaved(result))
+        }}
+      >
         {pages.length}쪽을 PDF로 만들기
       </button>
     </Sheet>

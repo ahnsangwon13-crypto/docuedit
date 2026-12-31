@@ -70,6 +70,8 @@ export interface PdfPageImage {
   ocrWords?: OcrWord[]
   ocrText?: string
   ocrSource?: 'pdf'
+  /** Non-empty when the user unlocked this PDF with a password. */
+  sourcePassword?: string
 }
 
 function canvasFits(width: number, height: number): boolean {
@@ -567,7 +569,8 @@ export async function pdfFileToPages(
         const image: PdfPageImage = {
           url,
           width: Math.max(1, Math.round(info.pointsW * PDF_LOGICAL_SCALE)),
-          height: Math.max(1, Math.round(info.pointsH * PDF_LOGICAL_SCALE))
+          height: Math.max(1, Math.round(info.pointsH * PDF_LOGICAL_SCALE)),
+          ...(source.password ? { sourcePassword: source.password } : {})
         }
         pages.push(image)
         onImage?.(image)
@@ -594,7 +597,8 @@ export async function pdfFileToPages(
         url,
         width: Math.max(1, Math.round(points.width * PDF_LOGICAL_SCALE)),
         height: Math.max(1, Math.round(points.height * PDF_LOGICAL_SCALE)),
-        ...(extracted ? { ocrWords: extracted.words, ocrText: extracted.text, ocrSource: 'pdf' as const } : {})
+        ...(extracted ? { ocrWords: extracted.words, ocrText: extracted.text, ocrSource: 'pdf' as const } : {}),
+        ...(source.password ? { sourcePassword: source.password } : {})
       }
       pages.push(image)
       onImage?.(image)

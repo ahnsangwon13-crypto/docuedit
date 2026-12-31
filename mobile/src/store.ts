@@ -24,6 +24,7 @@ const HISTORY_LIMIT = 30
 export interface SavedPdf {
   file: File
   withinLimit: boolean
+  encrypted?: boolean
 }
 
 export type MaskColor = '#111111' | '#ffffff'
@@ -78,7 +79,11 @@ interface State {
   removePage: (id: string) => void
   reorder: (ids: string[]) => void
   undo: () => void
-  makePdf: (name: string, maxBytes: number) => Promise<SavedPdf | null>
+  makePdf: (
+    name: string,
+    maxBytes: number,
+    opts?: { password?: string; clearSourcePassword?: boolean }
+  ) => Promise<SavedPdf | null>
   reset: () => void
   setToast: (toast: string | null) => void
 }
@@ -460,16 +465,25 @@ export const useApp = create<State>((set, get) => {
       release(pages)
     },
 
-    makePdf: async (name, maxBytes) => {
+    makePdf: async (name, maxBytes, opts) => {
       if (get().busy) return null
       set({ busy: 'PDF를 만드는 중' })
       while (get().settling.length) await new Promise((resolve) => setTimeout(resolve, 30))
       try {
-        const result = await pagesToPdf(get().pages.map(readyForPdf), (busy) => set({ busy }), { maxBytes })
+        const result = await pagesToPdf(get().pages.map(readyForPdf), (busy) => set({ busy }), {
+          maxBytes,
+          ...(opts?.password ? { password: opts.password } : {})
+        })
+        if (opts?.clearSourcePassword) {
+          set({
+            pages: get().pages.map((page) => (page.sourcePassword ? { ...page, sourcePassword: undefined } : page))
+          })
+        }
         const clean = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\.pdf$/i, '').trim() || '서류'
         return {
           file: new File([result.data], `${clean}.pdf`, { type: 'application/pdf' }),
-          withinLimit: result.withinLimit
+          withinLimit: result.withinLimit,
+          encrypted: Boolean(opts?.password)
         }
       } catch {
         set({ toast: 'PDF를 만들지 못했습니다. 페이지 수를 줄여 다시 시도해 주세요.' })

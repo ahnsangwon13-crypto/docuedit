@@ -176,6 +176,8 @@ export interface PageItem {
   ocrRevision?: number
   /** User edited recognized words in 수정하기; background OCR must not replace them. */
   ocrUserFixed?: boolean
+  /** Password that unlocked the source file (in memory only, so saves can ask whether to remove or keep it). */
+  sourcePassword?: string
 }
 
 export interface OpenDocument {

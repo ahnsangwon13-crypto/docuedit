@@ -17,6 +17,7 @@ import type {
   WatermarkConfig
 } from '../types'
 import { loadImage } from './images'
+import { encryptPdfBufferBrowser } from './pdfEncryptBrowser'
 import { isolatePages } from './pdfIsolate'
 import { pdfPageSource, type PdfSource } from './pdfSource'
 import { baselineOffset, fontStack, TEXT_LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y } from './textMetrics'
@@ -1144,12 +1145,13 @@ async function maybeEncryptResult(
   const trimmed = password?.trim()
   if (!trimmed) return result
   const api = window.api as ExtendedApi | undefined
-  if (!api?.encryptPdf) {
-    throw new Error('PDF 암호화 기능을 사용할 수 없습니다.')
-  }
   onProgress?.('PDF에 비밀번호를 설정하는 중')
-  const encrypted = await api.encryptPdf(result.data, trimmed)
-  return asResult(encrypted, limitBytes + 32 * 1024)
+  if (api?.encryptPdf) {
+    const encrypted = await api.encryptPdf(result.data, trimmed)
+    return asResult(encrypted, limitBytes + 32 * 1024)
+  }
+  const encryptedBytes = await encryptPdfBufferBrowser(new Uint8Array(result.data), trimmed)
+  return asResult(copyPdfBytes(encryptedBytes), limitBytes + 32 * 1024)
 }
 
 export async function pagesToPdf(
@@ -1224,7 +1226,8 @@ export async function splitPagesToPdfs(
   groups: number[][],
   baseName: string,
   onProgress?: (message: string) => void,
-  pageNumbers?: PageNumberConfig
+  pageNumbers?: PageNumberConfig,
+  password?: string
 ): Promise<{ name: string; data: ArrayBuffer }[]> {
   const stem = fileStem(baseName)
   const validGroups = groups
@@ -1241,7 +1244,8 @@ export async function splitPagesToPdfs(
     onProgress?.(`PDF 분할 중 (${i + 1}/${validGroups.length})`)
     const result = await pagesToPdf(groupPages, undefined, {
       maxBytes: Infinity,
-      pageNumbers
+      pageNumbers,
+      ...(password ? { password } : {})
     })
 
     let candidate: string
